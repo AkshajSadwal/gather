@@ -55,7 +55,7 @@ Put different values in `AUTH_SECRET` and `INTERNAL_AUTH_SECRET`.
 
 ## Privacy and safety
 
-Gather supports public/private accounts, blocking, and muting. Blocking is enforced server-side and removes existing follow relationships in both directions. Blocked users cannot follow, message, call, or retrieve content across the blocked boundary. Mutes hide posts, reels, and stories from the muter's lists without changing follows. Profiles and Settings expose these controls. Accounts, posts, and comments can be reported privately (there is no moderator UI yet).
+Gather supports public/private accounts, blocking, and muting. Blocking is enforced server-side and removes existing follow relationships in both directions. Blocked users cannot follow, message, call, or retrieve content across the blocked boundary. Mutes hide posts, reels, and stories from the muter's lists without changing follows. Profiles and Settings expose these controls. Accounts, posts, and comments can be reported privately. Configured administrators can review reports and moderation history in the admin area.
 
 This is an application-level privacy system, not a substitute for deployment-level access controls, moderation, abuse handling, or legal/privacy policy.
 
@@ -75,8 +75,8 @@ npm run db:migrate
 npm run db:migrate -- --name describe_change
 npm run db:seed
 npm test
-npm run lint --workspace=@instagram-clone/backend
-npm run lint --workspace=@instagram-clone/frontend
+npm run lint --workspace=backend
+npm run lint --workspace=frontend
 npm run lint
 npm run build
 npm run test:e2e
@@ -93,7 +93,6 @@ Set `ADMIN_USERNAMES` to a comma-separated list of Gather usernames to grant acc
 - [Development workflow](DEVELOPMENT.md)
 - [Architecture](ARCHITECTURE.md)
 - [API and Socket.IO contract](docs/API.md)
-- [Current status](STATUS.md)
 - [Follow-up work](TODO.md)
 - [Security notes](SECURITY.md)
 - [Media storage](STORAGE.md)
@@ -101,7 +100,7 @@ Set `ADMIN_USERNAMES` to a comma-separated list of Gather usernames to grant acc
 
 ## Deployment notes
 
-The Kubernetes manifests and Dockerfiles provide an optional deployment baseline. Adapt the configuration to your hosting environment.
+The Kubernetes manifests and root Dockerfiles are optional deployment examples. Review the target environment and security requirements before using them.
 
 Reel recommendation feature snapshots refresh every `RECO_FEATURES_INTERVAL_MS` (default `600000` ms). Recommendation events and impressions are cleaned after `RECO_EVENT_RETENTION_DAYS` (default `180` days); set it to `0` to disable this cleanup.
 

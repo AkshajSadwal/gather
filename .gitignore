@@ -32,16 +32,19 @@ minio.license
 *.p12
 *.pfx
 /recovered.png
-*.txt
-*.md
-!/README.md
-!/k8s/README.md
-!/ARCHITECTURE.md
-!/STORAGE.md
-!/CONTRIBUTING.md
-!/CHANGELOG.md
-!/LICENSE.txt
-!/NOTICE.txt
-!docs/deployment/production-reconciliation.md
-!docs/deployment/auth-transition.md
-!docs/API.md
+
+# Keep private local documentation and agent notes out of the public tree
+/STATUS.md
+/docs/deployment/production-reconciliation.md
+
+# Local database and runtime artifacts
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.dump
+*.dump.gz
+*.sql.gz
+*.bak
+*.backup
