@@ -13,7 +13,7 @@ RUN npx prisma generate
 
 COPY backend ./backend
 COPY prisma ./prisma
-RUN mkdir -p /app/uploads && chown -R node:node /app
+RUN install -d -o node -g node /app/uploads
 USER node
 
 EXPOSE 4000 40000-49999/udp 40000-49999/tcp
