@@ -2,7 +2,7 @@ const path = require('node:path');
 const prisma = require('../config/prisma');
 const { sessionUserFromCookie } = require('./auth');
 const { isBlockedBetween } = require('../services/blocks');
-const { isAdminUsername } = require('./admin');
+const { isAdminId } = require('./admin');
 
 function createMediaAuthorizer({ db = prisma, blockedBetween = isBlockedBetween } = {}) {
   async function canViewAuthor(authorId, visibility, userId) {
@@ -46,9 +46,10 @@ async function mediaAccess(req, res, next) {
     if (!filename || filename !== req.path.slice(1)) return res.status(404).json({ error: { code: 'MEDIA_NOT_FOUND', message: 'That media could not be found.' } });
     const url = `/uploads/${filename}`;
     const user = await sessionUserFromCookie(req.headers.cookie);
-    const result = await authorizeMediaReference(url, user?.id, isAdminUsername(user?.username));
+    const result = await authorizeMediaReference(url, user?.id, isAdminId(user?.id));
     if (!result.exists) return res.status(404).json({ error: { code: 'MEDIA_NOT_FOUND', message: 'That media could not be found.' } });
     if (!result.allowed) return res.status(403).json({ error: { code: 'MEDIA_PRIVATE', message: 'You do not have access to this media.' } });
+    res.set('Cache-Control', 'private, no-store');
     next();
   } catch (error) { next(error); }
 }

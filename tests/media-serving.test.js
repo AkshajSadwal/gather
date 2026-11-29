@@ -26,6 +26,7 @@ function responseRecorder() {
   return {
     statusCode: null,
     location: null,
+    set(name, value) { this[name] = value; },
     redirect(status, location) { this.statusCode = status; this.location = location; return this; }
   };
 }
@@ -44,6 +45,7 @@ test('authorized imported S3 media is looked up by canonical URL and redirects t
 
   assert.equal(signedReference, reference);
   assert.equal(response.statusCode, 302);
+  assert.equal(response['Cache-Control'], 'private, no-store');
   assert.equal(response.location, 'https://oci.example.test/signed-object');
 });
 

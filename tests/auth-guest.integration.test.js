@@ -8,7 +8,8 @@ const { randomBytes } = require('node:crypto');
 const { createRequire } = require('node:module');
 const path = require('node:path');
 const backendRequire = createRequire(path.resolve(__dirname, '../backend/package.json'));
-const request = backendRequire('supertest');
+const supertest = backendRequire('supertest');
+const request = (app) => supertest.agent(app).set('Origin', process.env.FRONTEND_URL);
 const app = require('../backend/src/app');
 const prisma = require('../backend/src/config/prisma');
 

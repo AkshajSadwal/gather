@@ -54,6 +54,11 @@ test('backend accepts only the active Auth.js session cookie and its subject', a
   const token = await encode({ token: { sub: 'user-unit-1', email: 'unit@example.test' }, secret: process.env.AUTH_SECRET, salt: name, maxAge: 3600 });
   const valid = await sessionUserFromCookie(`${name}=${encodeURIComponent(token)}`);
   assert.equal(valid.id, 'user-unit-1');
+  const [start, end] = [token.slice(0, 100), token.slice(100)];
+  const chunks = `${name}.1=${end}; ${name}.0=${start}`;
+  assert.equal((await sessionUserFromCookie(chunks))?.id, 'user-unit-1');
+  assert.equal(await sessionUserFromCookie(`${name}.0=${start}; ${name}.2=${end}`), null);
+  assert.equal(await sessionUserFromCookie(`${name}=${token}; ${chunks}`), null);
   assert.equal(await sessionUserFromCookie(`${name}=not-a-token`), null);
   assert.equal(await sessionUserFromCookie(`${name}=%E0%A4%A`), null);
 
@@ -157,4 +162,23 @@ test('reel recommendation event validation and labels are bounded and determinis
   assert.equal(deriveTrainingLabels({ watchMs: 1000, visibleMs: 1000, videoDurationMs: 10000 }).skip, true);
   const receivedAt = new Date('2026-11-12T12:00:00Z');
   assert.deepEqual(clampOccurredAt(new Date('2026-11-10T12:00:00Z'), receivedAt), { occurredAt: receivedAt, clamped: true });
+});
+
+test('presence requires a conversation plus privacy and block eligibility in both directions', async () => {
+  const { visiblePresenceContacts } = require('../backend/src/services/presence');
+  const contacts = ['allowed', 'blocked', 'private', 'mutual'].map((userId) => ({
+    userId, user: { profile: { visibility: ['private', 'mutual'].includes(userId) ? 'PRIVATE' : 'PUBLIC' } }
+  }));
+  const db = {
+    conversationParticipant: { findMany: async () => [{ conversation: { participants: contacts } }] },
+    block: { findMany: async () => [{ blockerId: 'blocked', blockedId: 'viewer' }] },
+    follow: { findMany: async () => [
+      { followerId: 'allowed', followedId: 'viewer' },
+      { followerId: 'private', followedId: 'viewer' },
+      { followerId: 'mutual', followedId: 'viewer' },
+      { followerId: 'viewer', followedId: 'mutual' }
+    ] },
+    user: { findUnique: async () => ({ profile: { visibility: 'PRIVATE' } }) }
+  };
+  assert.deepEqual(await visiblePresenceContacts(db, 'viewer'), ['allowed', 'mutual']);
 });

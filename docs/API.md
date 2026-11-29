@@ -16,7 +16,7 @@ JSON success responses use `{ "data": ... }`; failures use `{ "error": { "code":
 | POST | `/api/auth/google-sync` | Internal Auth.js Google subject mapping. Requires `x-internal-auth`; body includes verified `providerAccountId`, optional `name`, `image`, and transient `email` solely for detecting legacy accounts. A legacy Google-only email match returns `409 LEGACY_GOOGLE_LINK_REQUIRED`; no account is relinked by email |
 | GET | `/api/users/check-username?username=` | Rate-limited username availability |
 | GET/PATCH | `/api/users/:username` / `/api/users/me/profile` | Read profile / update only current user |
-| DELETE | `/api/users/me` | Permanently delete the current account and its media |
+| DELETE | `/api/users/me` | Permanently delete the current account after password confirmation. Managed media cleanup is queued atomically and reported with `mediaCleanupPending`. Google-only accounts require provider re-verification |
 | POST | `/api/users/me/avatar` | Upload only current user's avatar |
 | GET | `/api/blocks` | Accounts the current user has blocked (newest first, max 200); never lists who blocked you |
 | POST | `/api/blocks/:username/toggle` | Block/unblock another account; removes mutual follow edges when blocking |
@@ -117,7 +117,7 @@ Muting is one-way and only filters that user's posts, reels, and stories from th
 
 ## Socket.IO
 
-Connect with `withCredentials: true`. Authentication comes from the Auth.js cookie. Important event families include presence, messaging/read receipts, call lifecycle, and mediasoup transport/producer/consumer negotiation.
+Connect with `withCredentials: true`. Authentication comes from the Auth.js cookie. Presence snapshots and subsequent online updates are limited to conversation contacts who satisfy account privacy and block rules. Important event families include presence, messaging/read receipts, call lifecycle, and mediasoup transport/producer/consumer negotiation.
 
 All client → server events validate payloads and authenticate/authorize the current user. Client-supplied resource IDs never substitute for server-side ownership checks.
 

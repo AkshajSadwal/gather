@@ -140,7 +140,7 @@ model User {
   reportsFiled       Report[] @relation("reportFiled")
   reportsReviewed    Report[] @relation("reportReviewed")
   moderationActions ModerationAction[] @relation("moderationModerator")
-  personalizedRecs Boolean @default(true)
+  personalizedRecs Boolean @default(false)
   recsResetAt DateTime?
   reelImpressions ReelImpression[] @relation("reelImpressionViewer")
   creatorReelImpressions ReelImpression[] @relation("reelImpressionCreator")
@@ -692,4 +692,11 @@ model CallSession {
   @@index([recipientId, startedAt])
   @@index([status, startedAt])
   @@index([conversationId, startedAt])
+}
+
+model MediaDeletion {
+  reference String   @id
+  attempts  Int      @default(0)
+  retryAt   DateTime @default(now())
+  @@index([retryAt])
 }

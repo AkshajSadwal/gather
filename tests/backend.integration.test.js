@@ -11,7 +11,8 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const { createRequire } = require('node:module');
 const backendRequire = createRequire(path.resolve(__dirname, '../backend/package.json'));
-const request = backendRequire('supertest');
+const supertest = backendRequire('supertest');
+const request = (app) => supertest.agent(app).set('Origin', process.env.FRONTEND_URL);
 const { io: clientIo } = backendRequire('socket.io-client');
 const { encode } = backendRequire('@auth/core/jwt');
 const app = require('../backend/src/app');
@@ -20,7 +21,7 @@ const { sessionUserFromCookie } = require('../backend/src/middleware/auth');
 const { createSocketServer } = require('../backend/src/sockets');
 const { uploadDir } = require('../backend/src/config/env');
 
-const image = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]);
+const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aWQAAAAASUVORK5CYII=', 'base64');
 const video = Buffer.from('000000186674797069736f6d0000000069736f6d', 'hex');
 
 async function authCookie(user) {
@@ -37,9 +38,10 @@ function event(socket, name, timeoutMs = 6000) {
   });
 }
 
-function connectSocket(url, cookie) {
+function connectSocket(url, cookie, setup = () => {}) {
   return new Promise((resolve, reject) => {
     const socket = clientIo(url, { transports: ['websocket'], extraHeaders: { Cookie: cookie }, reconnection: false, timeout: 5000 });
+    setup(socket);
     const timer = setTimeout(() => { socket.close(); reject(new Error('Socket connection timed out')); }, 7000);
     socket.once('connect', () => { clearTimeout(timer); resolve(socket); });
     socket.once('connect_error', (error) => { clearTimeout(timer); socket.close(); reject(error); });
@@ -248,10 +250,24 @@ test('auth, social persistence, upload validation, messages, and call lifecycle'
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     port = server.address().port;
     const baseUrl = `http://127.0.0.1:${port}`;
+    let outsiderSnapshot, secondSnapshot;
+    const outsiderOnline = [];
+    const socketOutsider = await connectSocket(baseUrl, outsiderCookie, (socket) => {
+      outsiderSnapshot = event(socket, 'presence:snapshot');
+      socket.on('user:online', ({ userId }) => outsiderOnline.push(userId));
+    });
+    sockets.push(socketOutsider);
+    assert.deepEqual((await outsiderSnapshot).userIds, []);
     const socketA = await connectSocket(baseUrl, firstCookie);
-    const socketB = await connectSocket(baseUrl, secondCookie);
-    const socketOutsider = await connectSocket(baseUrl, outsiderCookie);
-    sockets = [socketA, socketB, socketOutsider];
+    sockets.push(socketA);
+    const peerOnline = event(socketA, 'user:online');
+    const socketB = await connectSocket(baseUrl, secondCookie, (socket) => {
+      secondSnapshot = event(socket, 'presence:snapshot');
+    });
+    sockets.push(socketB);
+    assert.ok((await secondSnapshot).userIds.includes(firstUser.id));
+    assert.equal((await peerOnline).userId, secondUser.id);
+    assert.deepEqual(outsiderOnline, []);
     const incomingMessage = event(socketB, 'message:received');
     const ack = await new Promise((resolve) => socketA.emit('message:send', { conversationId: conversation.id, body: 'Socket persisted message' }, resolve));
     assert.equal(ack.data.body, 'Socket persisted message');

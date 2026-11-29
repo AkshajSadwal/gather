@@ -1,6 +1,7 @@
 const { sessionUserFromCookie } = require('../middleware/auth');
 const { authorizeMediaReference } = require('../middleware/mediaAccess');
 const { getSignedUrl } = require('../services/storage');
+const { isAdminId } = require('../middleware/admin');
 const { HttpError } = require('../utils/http');
 
 function createMediaController({ getUser = sessionUserFromCookie, authorize = authorizeMediaReference, signUrl = getSignedUrl } = {}) {
@@ -14,10 +15,11 @@ function createMediaController({ getUser = sessionUserFromCookie, authorize = au
     } catch {
       userId = undefined;
     }
-    const result = await authorize(reference, userId);
+    const result = await authorize(reference, userId, isAdminId(userId));
     if (!result.exists) throw new HttpError(404, 'MEDIA_NOT_FOUND', 'That media could not be found.');
     if (!result.allowed) throw new HttpError(403, 'MEDIA_PRIVATE', 'You do not have access to this media.');
     const signedUrl = await signUrl(reference);
+    res.set('Cache-Control', 'private, no-store');
     res.redirect(302, signedUrl);
   }
 

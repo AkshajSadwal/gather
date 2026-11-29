@@ -7,7 +7,8 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const { createRequire } = require('node:module');
 const backendRequire = createRequire(path.resolve(__dirname, '../backend/package.json'));
-const request = backendRequire('supertest');
+const supertest = backendRequire('supertest');
+const request = (app) => supertest.agent(app).set('Origin', process.env.FRONTEND_URL);
 const bcrypt = backendRequire('bcryptjs');
 const { encode } = backendRequire('@auth/core/jwt');
 const app = require('../backend/src/app');
@@ -60,10 +61,27 @@ test('blocks, comment ownership, caption permissions, password checks, and accou
     const credentialUser = await makeUser('credential', hash);
     await request(app).post('/api/auth/change-password').set('Cookie', await authCookie(credentialUser)).send({ currentPassword: 'wrong-password', newPassword: 'NewPassword2026!' }).expect(401);
 
-    const doomed = await makeUser('doomed');
-    const doomedPost = await prisma.post.create({ data: { authorId: doomed.id, caption: 'cascade me' } });
-    const deleted = await request(app).delete('/api/users/me').set('Cookie', await authCookie(doomed)).send({ confirmUsername: doomed.username }).expect(200);
+    const providerOnly = await makeUser('provider');
+    await request(app).delete('/api/users/me').set('Cookie', await authCookie(providerOnly)).send({ confirmUsername: providerOnly.username }).expect(403);
+    assert.ok(await prisma.user.findUnique({ where: { id: providerOnly.id } }));
+
+    const doomed = await makeUser('doomed', hash);
+    const doomedPost = await prisma.post.create({ data: { authorId: doomed.id, caption: 'cascade me', media: { create: { type: 'IMAGE', url: `/uploads/fixture-${suffix}.png`, mimeType: 'image/png', sizeBytes: 1 } } } });
+    const deleted = await request(app).delete('/api/users/me').set('Cookie', await authCookie(doomed)).send({ confirmUsername: doomed.username, password: 'InitialPassword2026!' }).expect(200);
     assert.equal(deleted.body.data.deleted, true);
+    assert.equal(deleted.body.data.mediaCleanupPending, true);
+    const reference = `/uploads/fixture-${suffix}.png`;
+    assert.ok(await prisma.mediaDeletion.findUnique({ where: { reference } }));
+    const { processMediaDeletions } = require('../backend/src/services/mediaDeletion');
+    const fixtureWorkerDb = { postMedia: prisma.postMedia, storyMedia: prisma.storyMedia, reelMedia: prisma.reelMedia, user: prisma.user, mediaDeletion: {
+      findMany: () => prisma.mediaDeletion.findMany({ where: { reference } }),
+      updateMany: (args) => prisma.mediaDeletion.updateMany(args),
+      deleteMany: (args) => prisma.mediaDeletion.deleteMany(args)
+    } };
+    await processMediaDeletions(fixtureWorkerDb, async () => { throw new Error('test storage failure'); });
+    assert.equal((await prisma.mediaDeletion.findUnique({ where: { reference } })).attempts, 1);
+    await processMediaDeletions(fixtureWorkerDb, async (url) => assert.equal(url, reference));
+    assert.equal(await prisma.mediaDeletion.findUnique({ where: { reference } }), null);
     assert.equal(await prisma.post.findUnique({ where: { id: doomedPost.id }, select: { id: true } }), null);
   } finally {
     await prisma.user.deleteMany({ where: { id: { in: users } } });
@@ -76,7 +94,7 @@ test('Round 2 privacy, session revocation, moderation, and hashtag visibility', 
   await prisma.$connect();
   const suffix = crypto.randomBytes(8).toString('hex');
   const users = [];
-  const originalAdmins = process.env.ADMIN_USERNAMES;
+  const originalAdmins = process.env.ADMIN_USER_IDS;
   const makeUser = async (name, visibility = 'PUBLIC', passwordHash = null) => {
     const username = `${name}_${suffix}`.slice(0, 30);
     const user = await prisma.user.create({ data: { username, email: `${username}@example.test`, passwordHash, profile: { create: { visibility } } } });
@@ -101,13 +119,13 @@ test('Round 2 privacy, session revocation, moderation, and hashtag visibility', 
     const replies = await request(app).get(`/api/comments/${topComment.id}/replies`).set('Cookie', await cookieFor(viewer));
     assert.deepEqual(replies.body.data.replies, []);
 
-    const deleted = await makeUser('deleted');
+    const bcrypt = backendRequire('bcryptjs');
+    const deleted = await makeUser('deleted', 'PUBLIC', await bcrypt.hash('old-password-1', 10));
     const deletedCookie = await cookieFor(deleted);
-    const deletion = await request(app).delete('/api/users/me').set('Cookie', deletedCookie).send({ confirmUsername: deleted.username });
+    const deletion = await request(app).delete('/api/users/me').set('Cookie', deletedCookie).send({ confirmUsername: deleted.username, password: 'old-password-1' });
     assert.equal(deletion.status, 200);
     assert.equal((await request(app).get('/api/auth/me').set('Cookie', deletedCookie)).status, 401);
 
-    const bcrypt = backendRequire('bcryptjs');
     const passwordUser = await makeUser('password', 'PUBLIC', await bcrypt.hash('old-password-1', 10));
     const oldCookie = await cookieFor(passwordUser, Date.now() - 60_000);
     const change = await request(app).post('/api/auth/change-password').set('Cookie', oldCookie).send({ currentPassword: 'old-password-1', newPassword: 'new-password-2' });
@@ -116,8 +134,8 @@ test('Round 2 privacy, session revocation, moderation, and hashtag visibility', 
     assert.equal((await request(app).get('/api/auth/me').set('Cookie', oldCookie)).status, 401);
 
     const report = await prisma.report.create({ data: { reporterId: viewer.id, targetType: 'USER', targetId: blockedAuthor.id, reason: 'SPAM' } });
-    process.env.ADMIN_USERNAMES = `admin_${suffix}`;
     const admin = await makeUser('admin');
+    process.env.ADMIN_USER_IDS = admin.id;
     assert.equal((await request(app).get('/api/admin/reports').set('Cookie', await cookieFor(viewer))).status, 403);
     const reviewed = await request(app).patch(`/api/admin/reports/${report.id}`).set('Cookie', await cookieFor(admin)).send({ status: 'REVIEWED' });
     assert.equal(reviewed.status, 200);
@@ -131,7 +149,7 @@ test('Round 2 privacy, session revocation, moderation, and hashtag visibility', 
     assert.equal(tagPage.status, 200);
     assert.equal(tagPage.body.data.posts.some((item) => item.id === privatePost.id), false);
   } finally {
-    if (originalAdmins === undefined) delete process.env.ADMIN_USERNAMES; else process.env.ADMIN_USERNAMES = originalAdmins;
+    if (originalAdmins === undefined) delete process.env.ADMIN_USER_IDS; else process.env.ADMIN_USER_IDS = originalAdmins;
     await prisma.user.deleteMany({ where: { id: { in: users } } });
     await prisma.$disconnect();
   }
@@ -143,7 +161,7 @@ test('admin report review is recorded in moderation history', async (t) => {
   const suffix = crypto.randomBytes(8).toString('hex');
   const userIds = [];
   const reportIds = [];
-  const previousAdmins = process.env.ADMIN_USERNAMES;
+  const previousAdmins = process.env.ADMIN_USER_IDS;
   const createUser = async (prefix) => {
     const username = `${prefix}_${suffix}`.slice(0, 30);
     const user = await prisma.user.create({ data: { username, email: `${username}@example.test`, profile: { create: { visibility: 'PUBLIC' } } } });
@@ -161,7 +179,7 @@ test('admin report review is recorded in moderation history', async (t) => {
     const moderator = await createUser('audit_mod');
     const report = await prisma.report.create({ data: { reporterId: reporter.id, targetType: 'USER', targetId: target.id, reason: 'SPAM' } });
     reportIds.push(report.id);
-    process.env.ADMIN_USERNAMES = moderator.username;
+    process.env.ADMIN_USER_IDS = moderator.id;
     const response = await request(app).patch(`/api/admin/reports/${report.id}`).set('Cookie', await cookieFor(moderator)).send({ status: 'REVIEWED' });
     assert.equal(response.status, 200);
     const history = await request(app).get(`/api/admin/moderation-history?reportId=${report.id}`).set('Cookie', await cookieFor(moderator));
@@ -172,7 +190,7 @@ test('admin report review is recorded in moderation history', async (t) => {
     assert.equal(history.body.data.items[0].previousStatus, 'OPEN');
     assert.equal(history.body.data.items[0].newStatus, 'REVIEWED');
   } finally {
-    if (previousAdmins === undefined) delete process.env.ADMIN_USERNAMES; else process.env.ADMIN_USERNAMES = previousAdmins;
+    if (previousAdmins === undefined) delete process.env.ADMIN_USER_IDS; else process.env.ADMIN_USER_IDS = previousAdmins;
     await prisma.moderationAction.deleteMany({ where: { reportRef: { in: reportIds } } });
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
     await prisma.$disconnect();
@@ -263,6 +281,8 @@ test('Round five recommendation feed, event privacy, reset, and cascade', async 
   };
   try {
     const viewer = await createUser('r5_viewer');
+    assert.equal(viewer.personalizedRecs, false);
+    await prisma.user.update({ where: { id: viewer.id }, data: { personalizedRecs: true } });
     const blockedCreator = await createUser('r5_blocked');
     const mutedCreator = await createUser('r5_muted');
     const archivedCreator = await createUser('r5_archived');
@@ -337,6 +357,7 @@ test('Round five recommendation feed, event privacy, reset, and cascade', async 
     assert.equal(await countQualifiedReels(prisma, viewer.id), 0);
 
     const deleted = await createUser('r5_delete');
+    await prisma.user.update({ where: { id: deleted.id }, data: { passwordHash: await backendRequire('bcryptjs').hash('old-password-1', 10) } });
     const owned = await createReel(deleted, 'delete cascade');
     const recommendationRequestId = `r5-delete-${suffix}`;
     await prisma.recommendationRequest.create({ data: { id: recommendationRequestId, userId: deleted.id, sessionId: `r5-${suffix}`, feedSize: 1, featureSchemaVersion: 'gather-reco-v1', provider: 'cold_start_v1' } });
@@ -344,7 +365,7 @@ test('Round five recommendation feed, event privacy, reset, and cascade', async 
     await prisma.reelEvent.create({ data: { eventId: `r5-delete-event-${suffix}`, type: 'IMPRESSION_VISIBLE', userId: deleted.id, reelId: owned.reel.id, creatorId: visibleCreator.id, impressionId: history.id, occurredAt: new Date() } });
     await prisma.userCreatorAffinity.create({ data: { userId: deleted.id, creatorId: visibleCreator.id, score: 1, lastInteractionAt: new Date() } });
     await prisma.userRecoFeatures.create({ data: { userId: deleted.id, features: {}, computedAt: new Date() } });
-    await request(app).delete('/api/users/me').set('Cookie', await cookieFor(deleted)).send({ confirmUsername: deleted.username }).expect(200);
+    await request(app).delete('/api/users/me').set('Cookie', await cookieFor(deleted)).send({ confirmUsername: deleted.username, password: 'old-password-1' }).expect(200);
     assert.equal(await prisma.recommendationRequest.count({ where: { id: recommendationRequestId } }), 0);
     assert.equal(await prisma.reelImpression.count({ where: { userId: deleted.id } }), 0);
     assert.equal(await prisma.reelEvent.count({ where: { userId: deleted.id } }), 0);

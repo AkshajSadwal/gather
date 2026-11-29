@@ -31,6 +31,13 @@ const storage = {
 if (!storage.endpoint.startsWith('http://') && !storage.endpoint.startsWith('https://')) throw new Error('MINIO_ENDPOINT must be an http(s) URL.');
 
 if (process.env.NODE_ENV === 'production') {
+  const sampleSecret = /^(replace[-_ ]|change[-_ ]?me|your[-_ ])/i;
+  if ([process.env.AUTH_SECRET, process.env.INTERNAL_AUTH_SECRET].some((value) => sampleSecret.test(value || ''))) {
+    throw new Error('Production secrets must not use the development example values.');
+  }
+  if (storage.enabled && (storage.accessKey === 'gatheradmin' || storage.secretKey === 'gather_dev_storage_password')) {
+    throw new Error('Production storage credentials must not use the development example values.');
+  }
   if (!process.env.AUTH_SECRET || process.env.AUTH_SECRET.length < 32) throw new Error('AUTH_SECRET must be explicitly configured with at least 32 characters in production.');
   if (!process.env.INTERNAL_AUTH_SECRET || process.env.INTERNAL_AUTH_SECRET.length < 32 || process.env.INTERNAL_AUTH_SECRET === process.env.AUTH_SECRET) throw new Error('INTERNAL_AUTH_SECRET must be a separate, explicit secret with at least 32 characters in production.');
   if (!process.env.FRONTEND_URL || !/^https:\/\//i.test(process.env.FRONTEND_URL)) throw new Error('FRONTEND_URL must be explicitly configured as an HTTPS origin in production.');

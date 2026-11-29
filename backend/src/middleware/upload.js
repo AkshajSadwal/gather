@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const multer = require('multer');
+const { pipeline, Transform } = require('node:stream');
 const { uploadDir } = require('../config/env');
 const { HttpError } = require('../utils/http');
 const { matchesDeclaredMediaType } = require('../utils/mediaSignature');
@@ -10,10 +11,29 @@ const tempDir = path.join(uploadDir, '.tmp');
 fs.mkdirSync(tempDir, { recursive: true });
 
 const multerUpload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, tempDir),
-    filename: (_req, _file, cb) => cb(null, `${crypto.randomUUID()}.upload`)
-  }),
+  storage: {
+    _handleFile(req, file, cb) {
+      const filename = `${crypto.randomUUID()}.upload`;
+      const target = path.join(tempDir, filename);
+      file.path = target;
+      const meter = new Transform({
+        transform(chunk, _encoding, done) {
+          req.uploadBytes = (req.uploadBytes || 0) + chunk.length;
+          if (req.uploadBytes > 240 * 1024 * 1024) return done(new HttpError(413, 'UPLOAD_TOO_LARGE', 'Upload at most 240 MB per request.'));
+          done(null, chunk);
+        }
+      });
+      const output = fs.createWriteStream(target, { flags: 'wx', mode: 0o600 });
+      pipeline(file.stream, meter, output, (error) => {
+        if (error) {
+          void fs.promises.rm(target, { force: true }).catch(() => {}).finally(() => cb(error));
+          return;
+        }
+        cb(null, { destination: tempDir, filename, path: target, size: output.bytesWritten });
+      });
+    },
+    _removeFile(_req, file, cb) { if (file.path) fs.rm(file.path, { force: true }, cb); else cb(null); }
+  },
   limits: { fileSize: 120 * 1024 * 1024, files: 10 },
   fileFilter: (_req, file, cb) => {
     const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4', 'video/webm', 'video/quicktime'];

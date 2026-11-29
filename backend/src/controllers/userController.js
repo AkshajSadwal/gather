@@ -1,3 +1,4 @@
+const { visiblePresenceContacts } = require('../services/presence');
 const { z } = require('zod');
 const prisma = require('../config/prisma');
 const { normalizeUsername } = require('../utils/normalize');
@@ -49,8 +50,14 @@ async function updateProfile(req, res) {
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) throw new HttpError(400, 'VALIDATION_ERROR', 'Profile details are invalid.', parsed.error.flatten().fieldErrors);
+  const previousPresence = parsed.data.visibility === 'PRIVATE' && global.io?.refreshPresenceVisibility
+    ? await visiblePresenceContacts(prisma, req.user.id).catch(() => [])
+    : [];
   const profile = await prisma.profile.upsert({ where: { userId: req.user.id }, create: { userId: req.user.id, ...parsed.data }, update: parsed.data });
   if (parsed.data.visibility === 'PUBLIC') await prisma.follow.updateMany({ where: { followedId: req.user.id, accepted: false }, data: { accepted: true } });
+  if (previousPresence.length) {
+    await global.io?.refreshPresenceVisibility?.(req.user.id, previousPresence).catch(() => {});
+  }
   return ok(res, { profile });
 }
 
@@ -87,6 +94,8 @@ async function removeFollower(req, res) {
   });
   if (!relation || !relation.accepted) throw new HttpError(404, 'FOLLOWER_NOT_FOUND', 'That account is not an accepted follower.');
   await prisma.follow.delete({ where: { id: relation.id } });
+  const profile = await prisma.profile.findUnique({ where: { userId: req.user.id }, select: { visibility: true } }).catch(() => null);
+  if (profile?.visibility === 'PRIVATE') global.io?.clearPresenceBetween?.(req.user.id, follower.id);
   return ok(res, { removed: true, username: follower.username });
 }
 
@@ -98,6 +107,9 @@ async function follow(req, res) {
   const existing = await prisma.follow.findUnique({ where: { followerId_followedId: { followerId: req.user.id, followedId: target.id } } });
   if (existing) {
     await prisma.follow.delete({ where: { id: existing.id } });
+    if (existing.accepted && target.profile?.visibility === 'PRIVATE') {
+      global.io?.clearPresenceBetween?.(req.user.id, target.id);
+    }
     if (existing.accepted) logReelEvent({ userId: req.user.id, creatorId: target.id, type: 'CREATOR_UNFOLLOW', impressionId: req.get('x-reco-impression-id') || undefined });
     await prisma.notification.deleteMany({
       where: {
@@ -191,6 +203,7 @@ async function toggleBlock(req, res) {
     });
     await tx.closeFriend.deleteMany({ where: { OR: [{ ownerId: req.user.id, friendId: target.id }, { ownerId: target.id, friendId: req.user.id }] } });
   });
+  global.io?.clearPresenceBetween?.(req.user.id, target.id);
   logReelEvent({ userId: req.user.id, creatorId: target.id, type: 'CREATOR_BLOCK' });
   return ok(res, { blocked: true, username: target.username });
 }

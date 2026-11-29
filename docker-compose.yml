@@ -7,7 +7,7 @@ services:
       POSTGRES_USER: social
       POSTGRES_PASSWORD: social_dev_password
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -20,14 +20,19 @@ services:
     image: quay.io/minio/aistor/minio:RELEASE.2026-09-19T17-05-25Z
     command: server /data --console-address ":9001" --license /minio.license
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-gatheradmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-gather_dev_storage_password}
     volumes:
       - minio_data:/data
-      - ./minio.license:/minio.license:ro
+      - type: bind
+        source: ${MINIO_LICENSE_FILE:-./minio.license}
+        target: /minio.license
+        read_only: true
+        bind:
+          create_host_path: false
 
 volumes:
   postgres_data:

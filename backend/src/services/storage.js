@@ -2,6 +2,8 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { uploadDir, storage } = require('../config/env');
+const { stripJpegMetadata } = require('../utils/jpegPrivacy');
+const { stripPngMetadata } = require('../utils/pngPrivacy');
 const { HttpError } = require('../utils/http');
 const { ensureBucket, putFile, deleteObject, parseReference, presignGet } = require('./minio');
 
@@ -45,34 +47,35 @@ async function cleanupTempUploads(maxAgeMs = 24 * 60 * 60 * 1000) {
 
 async function persistUpload(file, prefix = 'misc') {
   if (!allowedPrefixes.has(prefix)) prefix = 'misc';
-  const actualType = await identify(await readHeader(file.path));
-  if (!actualType || actualType !== file.mimetype || (!imageTypes.has(actualType) && !videoTypes.has(actualType))) {
-    await fs.rm(file.path, { force: true });
-    throw new HttpError(400, 'INVALID_MEDIA', 'The uploaded file is not a supported image or video.');
-  }
-  const isVideo = videoTypes.has(actualType);
-  const limit = isVideo ? 120 * 1024 * 1024 : 12 * 1024 * 1024;
-  if (file.size > limit) {
-    await fs.rm(file.path, { force: true });
-    throw new HttpError(413, 'FILE_TOO_LARGE', `Maximum size is ${isVideo ? 120 : 12} MB.`);
-  }
-  const extension = actualType === 'image/jpeg' ? '.jpg' : `.${actualType.split('/')[1].replace('quicktime', 'mov')}`;
-  const objectKey = `${prefix}/${crypto.randomUUID()}${extension}`;
   try {
-    await ensureBucket();
-    await putFile(file.path, objectKey, actualType);
-  } catch (error) {
-    await fs.rm(file.path, { force: true });
-    throw new HttpError(503, 'MEDIA_STORAGE_UNAVAILABLE', `Media storage is unavailable. ${error.message}`);
+    const actualType = await identify(await readHeader(file.path));
+    if (!actualType || actualType !== file.mimetype || (!imageTypes.has(actualType) && !videoTypes.has(actualType))) {
+      throw new HttpError(400, 'INVALID_MEDIA', 'The uploaded file is not a supported image or video.');
+    }
+    const isVideo = videoTypes.has(actualType);
+    const limit = isVideo ? 120 * 1024 * 1024 : 12 * 1024 * 1024;
+    if (file.size > limit) throw new HttpError(413, 'FILE_TOO_LARGE', `Maximum size is ${isVideo ? 120 : 12} MB.`);
+
+    let sizeBytes = file.size;
+    const sanitize = actualType === 'image/png' ? stripPngMetadata : actualType === 'image/jpeg' ? stripJpegMetadata : null;
+    if (sanitize) {
+      const sanitized = sanitize(await fs.readFile(file.path));
+      await fs.writeFile(file.path, sanitized);
+      sizeBytes = sanitized.length;
+    }
+    const extension = actualType === 'image/jpeg' ? '.jpg' : `.${actualType.split('/')[1].replace('quicktime', 'mov')}`;
+    const objectKey = `${prefix}/${crypto.randomUUID()}${extension}`;
+    try {
+      await ensureBucket();
+      await putFile(file.path, objectKey, actualType);
+    } catch {
+      console.error('[media-storage] upload failed');
+      throw new HttpError(503, 'MEDIA_STORAGE_UNAVAILABLE', 'Media storage is temporarily unavailable.');
+    }
+    return { url: `s3://${storage.bucket}/${objectKey}`, objectKey, type: isVideo ? 'VIDEO' : 'IMAGE', mimeType: actualType, sizeBytes };
+  } finally {
+    await fs.rm(file.path, { force: true }).catch(() => console.error('[media-storage] temporary file cleanup failed'));
   }
-  await fs.rm(file.path, { force: true });
-  return {
-    url: `s3://${storage.bucket}/${objectKey}`,
-    objectKey,
-    type: isVideo ? 'VIDEO' : 'IMAGE',
-    mimeType: actualType,
-    sizeBytes: file.size
-  };
 }
 
 async function removeLocal(reference) {
@@ -92,9 +95,10 @@ async function getSignedUrl(reference) {
   const parsed = parseReference(reference);
   if (!parsed) throw new HttpError(404, 'MEDIA_NOT_FOUND', 'That media could not be found.');
   try {
-    return presignGet(reference);
-  } catch (error) {
-    throw new HttpError(503, 'MEDIA_STORAGE_UNAVAILABLE', `Media storage is unavailable. ${error.message}`);
+    return await presignGet(reference);
+  } catch {
+    console.error('[media-storage] signing failed');
+    throw new HttpError(503, 'MEDIA_STORAGE_UNAVAILABLE', 'Media storage is temporarily unavailable.');
   }
 }
 

@@ -1,3 +1,4 @@
+const { timingSafeEqual } = require('node:crypto');
 const { decode } = require('@auth/core/jwt');
 const { authSecret, nodeEnv } = require('../config/env');
 const { HttpError } = require('../utils/http');
@@ -39,23 +40,34 @@ const SESSION_COOKIE_NAME = nodeEnv === 'production'
   : 'authjs.session-token';
 
 function getCookie(req, name = SESSION_COOKIE_NAME) {
-  const raw = req.headers.cookie || '';
-  const part = raw.split(';').map((item) => item.trim()).find((item) => item.startsWith(`${name}=`));
-  return part ? decodeURIComponent(part.slice(name.length + 1)) : null;
+  const chunks = new Map();
+  let direct;
+  try {
+    for (const cookie of String(req.headers.cookie || '').split(';')) {
+      const part = cookie.trim();
+      if (part.startsWith(`${name}=`)) {
+        if (direct !== undefined) return null;
+        direct = decodeURIComponent(part.slice(name.length + 1));
+      } else if (part.startsWith(`${name}.`)) {
+        const separator = part.indexOf('=');
+        if (separator < 0) return null;
+        const index = part.slice(name.length + 1, separator);
+        if (!/^(0|[1-9][0-9]?)$/.test(index) || chunks.has(Number(index))) return null;
+        chunks.set(Number(index), decodeURIComponent(part.slice(separator + 1)));
+      }
+    }
+  } catch { return null; }
+  if (direct !== undefined) return chunks.size ? null : direct || null;
+  const ordered = Array.from({ length: chunks.size }, (_, index) => chunks.get(index));
+  return ordered.length && ordered.every(Boolean) ? ordered.join('') : null;
 }
 
 async function sessionUserFromCookie(cookieHeader) {
   if (!authSecret) throw new Error('AUTH_SECRET is not configured');
-
-  // Only decode the cookie that this application actually issues. Never fall
-  // back to older/alternate cookie names because that can authenticate a
-  // different browser session and cause cross-account identity confusion.
-  const cookies = String(cookieHeader || '').split(';').map((item) => item.trim());
-  const part = cookies.find((item) => item.startsWith(`${SESSION_COOKIE_NAME}=`));
-  if (!part) return null;
+  const token = getCookie({ headers: { cookie: cookieHeader } });
+  if (!token) return null;
 
   try {
-    const token = decodeURIComponent(part.slice(SESSION_COOKIE_NAME.length + 1));
     const payload = await decode({ token, secret: authSecret, salt: SESSION_COOKIE_NAME });
     const userId = payload?.sub;
     if (typeof userId === 'string' && userId.trim()) {
@@ -84,7 +96,10 @@ async function requireAuth(req, _res, next) {
 
 function requireInternal(req, _res, next) {
   const expected = process.env.INTERNAL_AUTH_SECRET;
-  if (!expected || req.get('x-internal-auth') !== expected) {
+  const provided = req.get('x-internal-auth');
+  const actualBytes = Buffer.from(provided || '');
+  const expectedBytes = Buffer.from(expected || '');
+  if (!expected || actualBytes.length !== expectedBytes.length || !timingSafeEqual(actualBytes, expectedBytes)) {
     return next(new HttpError(401, 'UNAUTHENTICATED', 'Internal request authentication failed.'));
   }
   next();

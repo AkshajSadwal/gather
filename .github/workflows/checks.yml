@@ -1,0 +1,54 @@
+name: Gather checks
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: gather_ci
+          POSTGRES_PASSWORD: disposable_ci_fixture
+          POSTGRES_DB: gather_ci
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 12
+    env:
+      DATABASE_URL: postgresql://gather_ci:disposable_ci_fixture@localhost:5432/gather_ci?schema=public
+      MINIO_ENDPOINT: http://localhost:61222
+      MINIO_PUBLIC_ENDPOINT: http://localhost:61222
+      MINIO_ACCESS_KEY: gather_ci
+      MINIO_SECRET_KEY: disposable_ci_fixture
+      MINIO_BUCKET: gather-ci-fixtures
+      AUTH_SECRET: gather-ci-fixture-session-key-only
+      INTERNAL_AUTH_SECRET: gather-ci-fixture-internal-key-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run db:generate
+      - run: npx --no-install prisma migrate deploy
+      - run: npm run lint
+      - name: Start disposable S3-compatible storage
+        run: >-
+          docker run --rm --detach --name gather-ci-storage --tmpfs /data
+          -p 127.0.0.1:61222:8333
+          chrislusf/seaweedfs@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
+          server -s3 -s3.port=8333 -dir=/data
+      - name: Verify database and storage
+        run: |
+          curl --fail --silent --retry 15 --retry-connrefused --retry-delay 1 http://localhost:61222/ > /dev/null
+          npm run db:status
+          node -e 'require("./backend/src/services/minio").ensureBucket().catch(() => process.exitCode = 1)'
+      - run: npm test
+      - run: npm run build

@@ -2,9 +2,11 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const prisma = require('../config/prisma');
 const { uploadDir } = require('../config/env');
+const { processMediaDeletions } = require('./mediaDeletion');
 const { removeLocal } = require('./storage');
 
 async function runCleanup() {
+  await processMediaDeletions().catch(() => console.warn('[media-deletion] worker unavailable'));
   const now = Date.now();
   const storyCutoff = new Date(now - 60 * 60 * 1000);
   const tempCutoff = now - 60 * 60 * 1000;
@@ -69,6 +71,7 @@ function startCleanup() {
   if (process.env.NODE_ENV === 'test') return null;
   const configured = Number(process.env.CLEANUP_INTERVAL_MS);
   const intervalMs = Number.isFinite(configured) && configured > 0 ? configured : 30 * 60 * 1000;
+  void processMediaDeletions().catch(() => console.warn('[media-deletion] startup processing unavailable'));
   const timer = setInterval(() => { void runCleanup(); }, intervalMs);
   timer.unref();
   return timer;

@@ -92,11 +92,11 @@ async function waitForJob(service, id) {
 }
 
 test('bulk import routes enforce authentication, admin access, and same-origin multipart writes', async (t) => {
-  const previousAdmins = process.env.ADMIN_USERNAMES;
-  process.env.ADMIN_USERNAMES = 'trusted_admin';
+  const previousAdmins = process.env.ADMIN_USER_IDS;
+  process.env.ADMIN_USER_IDS = 'cuid_admin_123';
   t.after(() => {
-    if (previousAdmins === undefined) delete process.env.ADMIN_USERNAMES;
-    else process.env.ADMIN_USERNAMES = previousAdmins;
+    if (previousAdmins === undefined) delete process.env.ADMIN_USER_IDS;
+    else process.env.ADMIN_USER_IDS = previousAdmins;
   });
 
   const fakeAuth = (req, _res, next) => {
@@ -105,7 +105,7 @@ test('bulk import routes enforce authentication, admin access, and same-origin m
     req.user = { id: username === 'trusted_admin' ? adminId : 'cuid_member_123', username };
     next();
   };
-  const databaseAdmin = createRequireAdmin(async (id) => id === adminId ? { username: 'trusted_admin' } : id === 'cuid_member_123' ? { username: 'ordinary_member' } : null);
+  const databaseAdmin = createRequireAdmin(async (id) => id === adminId ? { username: 'trusted_admin' } : id === 'cuid_member_123' ? { username: 'trusted_admin' } : null);
   const router = createBulkImportsRouter({ auth: fakeAuth, admin: databaseAdmin, service: {} });
   const routes = router.stack.filter((layer) => layer.route).map((layer) => layer.route);
   const routeFor = (pathValue, method) => routes.find((route) => route.path === pathValue && route.methods[method]);

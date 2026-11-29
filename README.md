@@ -15,11 +15,12 @@ Run these commands from `repository root`.
 ```powershell
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 npm install
-docker compose up -d postgres minio
+docker compose up -d postgres
 npm run db:generate
 npm run db:migrate
-npm run db:seed
 ```
+
+For local media, provision a private S3-compatible test bucket and set the `MINIO_*` connection values. To use the bundled AIStor service, obtain a valid license from the provider, set `MINIO_LICENSE_FILE` to its private local path (or place it at the ignored `minio.license` path), and run `docker compose up -d minio`. Compose refuses a missing license file. Do not publish the license. The database and object storage ports are bound to loopback.
 
 Start the backend and frontend in separate terminals:
 
@@ -30,7 +31,7 @@ npm run dev:frontend
 
 Open `http://localhost:3000`. Use `localhost` consistently for local development so the host-only Auth.js session cookie is available to the frontend/API topology used by this app.
 
-The seed creates fictional demo accounts `maya`, `noah`, `amara`, `leo`, and `sofia`, all using the local-only password `GatherDemo2026!`. Never deploy seed credentials to a public environment.
+For demo data, create a separate loopback PostgreSQL database named `gather_demo`, apply the schema to that target, then run `npm run db:seed` with its `DATABASE_URL` and `GATHER_SEED_DEMO=true`. Repeated runs preserve existing records. The demo loads public example media from third-party hosts. The seed creates fictional demo accounts `maya`, `noah`, `amara`, `leo`, and `sofia`, all using the local-only password `GatherDemo2026!`. Never deploy seed credentials to a public environment.
 
 ## Data architecture
 
@@ -73,7 +74,6 @@ The current SFU setup has no TURN credentials. Some restrictive NAT/firewall con
 npm run db:generate
 npm run db:migrate
 npm run db:migrate -- --name describe_change
-npm run db:seed
 npm test
 npm run lint --workspace=backend
 npm run lint --workspace=frontend
@@ -82,11 +82,11 @@ npm run build
 npm run test:e2e
 ```
 
-`GET http://localhost:4000/health` reports API, PostgreSQL, and MinIO health. Current development upload limits are 12 MB per image and 120 MB per video. New media is uploaded into private MinIO storage and served to the browser through short-lived presigned URLs.
+`GET http://localhost:4000/health` reports API, PostgreSQL, and MinIO health. Current development upload limits are 12 MB per image, 120 MB per video and 240 MB total per ordinary multipart upload. New media is uploaded into private MinIO storage and served to the browser through short-lived presigned URLs.
 
 The backend periodically removes stories expired for more than an hour, stale temporary uploads, and read notifications older than 90 days. `CLEANUP_INTERVAL_MS` controls the interval in milliseconds and defaults to `1800000` (30 minutes); cleanup is disabled in the test environment.
 
-Set `ADMIN_USERNAMES` to a comma-separated list of Gather usernames to grant access to the report review and bulk media import pages; the default empty value grants no admin access. The bulk importer uses the existing private S3-compatible storage settings and Python 3 standard library. It accepts ZIP archives up to 1 GB with up to 500 JPG/JPEG or MP4 files (5 GB expanded total); images are limited to 100 MB and videos to 500 MB. Job JSON and pending archives persist under `uploads/.bulk-imports` and are resumed after backend restarts. Keep this directory on persistent storage and include it in restricted backups. The `20261113000000_password_changed_and_report_review` migration adds password-session revocation and report review metadata; bulk imports do not require a database migration.
+Set `ADMIN_USER_IDS` to a comma-separated list of operator-verified immutable Gather user IDs to grant access to the report review and bulk media import pages; the default empty value grants no admin access. Verify the intended IDs in a private staging environment before replacing the old username configuration. The bulk importer uses the existing private S3-compatible storage settings and Python 3 standard library. It accepts ZIP archives up to 1 GB with up to 500 JPG/JPEG or MP4 files (5 GB expanded total); images are limited to 100 MB and videos to 500 MB. Job JSON and pending archives persist under `uploads/.bulk-imports` and are resumed after backend restarts. Keep this directory on persistent storage and include it in restricted backups. The `20261113000000_password_changed_and_report_review` migration adds password-session revocation and report review metadata; bulk imports do not require a database migration.
 
 ## Documentation
 
@@ -104,7 +104,7 @@ The Kubernetes manifests and root Dockerfiles are optional deployment examples. 
 
 Reel recommendation feature snapshots refresh every `RECO_FEATURES_INTERVAL_MS` (default `600000` ms). Recommendation events and impressions are cleaned after `RECO_EVENT_RETENTION_DAYS` (default `180` days); set it to `0` to disable this cleanup.
 
-Reels starts with creator-balanced discovery. The backend attempts the private `kuairand_zero_shot_v1` ranker after `REELS_QUALIFIED_INTERACTION_THRESHOLD` distinct Reels (default 50). A Reel qualifies when a retained impression records at least 3 seconds watched, or half its duration for videos shorter than 3 seconds, or when a retained like, save, share, or comment event exists. Turning off personalization disables model ranking and new impression recording. Resetting recommendation history clears progress. Existing retention applies to the count.
+Reels starts with creator-balanced discovery. The backend attempts the private `kuairand_zero_shot_v1` ranker after `REELS_QUALIFIED_INTERACTION_THRESHOLD` distinct Reels (default 50). A Reel qualifies when a retained impression records at least 3 seconds watched, or half its duration for videos shorter than 3 seconds, or when a retained like, save, share, or comment event exists. New accounts start with personalization off. Existing settings are preserved. Turning off personalization disables model ranking, new impression recording and inclusion in subsequent exports. Resetting recommendation history clears progress. Online events and impressions default to 180 days of retention through `RECO_EVENT_RETENTION_DAYS` (0 disables expiry). Reset does not delete prior offline copies. Keep exports restricted, assign a private 32-byte or longer `RECO_EXPORT_KEY`, and choose a `RECO_EXPORT_SCOPE` per intended dataset. Export v2 uses scope-specific pseudonyms and one versioned labels field. Treat it as pseudonymous behavioral data. Retire affected datasets and regenerate from the eligible source after erasure decisions.
 
 The frozen KuaiRand service scores Gather's privacy-filtered candidates with Gather IDs treated as out of vocabulary. Its quality on Gather data has not been validated. `cold_start_v1` keeps discovery available when the ranker is disabled or cannot return compatible results. Configure `REELS_RECOMMENDER_URL`, `REELS_RECOMMENDER_TOKEN`, `REELS_RECOMMENDER_SCHEMA_FINGERPRINT`, and `REELS_RECOMMENDER_TIMEOUT_MS` in the backend environment. See `docs/GATHER_RECOMMENDER_INTEGRATION.md`.
 

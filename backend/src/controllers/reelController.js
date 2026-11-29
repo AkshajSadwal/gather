@@ -1,6 +1,6 @@
 const prisma = require('../config/prisma');
 const { z } = require('zod');
-const { isAdminUsername } = require('../middleware/admin');
+const { isAdminId } = require('../middleware/admin');
 const { HttpError, ok } = require('../utils/http');
 const { persistUpload, removeLocal } = require('../services/storage');
 const { getBlockedUserIds } = require('../services/blocks');
@@ -63,8 +63,7 @@ async function feed(req, res) {
   excludeReelIds = [...new Set(excludeReelIds)];
   const showDiagnostics = req.query.diagnostics === '1';
   if (showDiagnostics) {
-    const account = await prisma.user.findUnique({ where: { id: req.user.id }, select: { username: true } });
-    if (!isAdminUsername(account?.username)) throw new HttpError(403, 'FORBIDDEN', 'Administrator access is required.');
+    if (!isAdminId(req.user.id)) throw new HttpError(403, 'FORBIDDEN', 'Administrator access is required.');
   }
   const { modelVersion, provider, candidates, trackingEnabled, diagnostics } = await recommender.getCandidates({ userId: req.user.id, sessionId, requestId, limit: size, excludeReelIds });
   const response = { requestId, modelVersion, provider, ...(showDiagnostics ? { diagnostics } : {}) };

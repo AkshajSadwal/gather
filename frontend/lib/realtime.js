@@ -5,11 +5,12 @@ import { useSession } from 'next-auth/react';
 import { io } from 'socket.io-client';
 import { API_URL, api } from './api';
 
-const RealtimeContext = createContext({ socket: null, unreadByConversation: {}, unreadTotal: 0, unreadNotifications: 0, refreshUnread: async () => {}, refreshNotifications: async () => {}, markConversationRead: () => {}, markNotificationRead: () => {}, markAllNotificationsRead: () => {} });
+const RealtimeContext = createContext({ socket: null, online: {}, unreadByConversation: {}, unreadTotal: 0, unreadNotifications: 0, refreshUnread: async () => {}, refreshNotifications: async () => {}, markConversationRead: () => {}, markNotificationRead: () => {}, markAllNotificationsRead: () => {} });
 
 export function RealtimeProvider({ children }) {
   const { status, data: session } = useSession();
   const [socket, setSocket] = useState(null);
+  const [online, setOnline] = useState({});
   const [unreadByConversation, setUnreadByConversation] = useState({});
   const [unreadNotifications, setUnreadNotifications] = useState(0);
 
@@ -42,6 +43,7 @@ export function RealtimeProvider({ children }) {
   }, []);
 
   useEffect(() => {
+    setOnline({});
     if (status !== 'authenticated') {
       setSocket(null);
       setUnreadByConversation({});
@@ -66,6 +68,17 @@ export function RealtimeProvider({ children }) {
         [message.conversationId]: Number(message.unreadCount ?? ((current[message.conversationId] || 0) + 1))
       }));
     };
+    const onPresence = ({ userIds = [] }) => setOnline(Object.fromEntries(userIds.map((id) => [id, true])));
+    const onOnline = ({ userId }) => setOnline((current) => ({ ...current, [userId]: true }));
+    const onOffline = ({ userId }) => setOnline((current) => {
+      const next = { ...current };
+      delete next[userId];
+      return next;
+    });
+    connection.on('presence:snapshot', onPresence);
+    connection.on('user:online', onOnline);
+    connection.on('user:offline', onOffline);
+    connection.on('disconnect', () => setOnline({}));
     const onFocus = () => { void refreshUnread(); void refreshNotifications(); };
     connection.on('connect', onConnect);
     connection.on('message:received', onMessage);
@@ -91,12 +104,16 @@ export function RealtimeProvider({ children }) {
   const unreadTotal = useMemo(() => Object.values(unreadByConversation).reduce((sum, count) => sum + Number(count || 0), 0), [unreadByConversation]);
   const markNotificationRead = useCallback(() => setUnreadNotifications((count) => Math.max(0, count - 1)), []);
   const markAllNotificationsRead = useCallback(() => setUnreadNotifications(0), []);
-  const value = useMemo(() => ({ socket, unreadByConversation, unreadTotal, unreadNotifications, refreshUnread, refreshNotifications, markConversationRead, markNotificationRead, markAllNotificationsRead }), [socket, unreadByConversation, unreadTotal, unreadNotifications, refreshUnread, refreshNotifications, markConversationRead, markNotificationRead, markAllNotificationsRead]);
+  const value = useMemo(() => ({ socket, online, unreadByConversation, unreadTotal, unreadNotifications, refreshUnread, refreshNotifications, markConversationRead, markNotificationRead, markAllNotificationsRead }), [socket, online, unreadByConversation, unreadTotal, unreadNotifications, refreshUnread, refreshNotifications, markConversationRead, markNotificationRead, markAllNotificationsRead]);
   return <RealtimeContext.Provider value={value}>{children}</RealtimeContext.Provider>;
 }
 
 export function useRealtime() {
   return useContext(RealtimeContext).socket;
+}
+
+export function useOnlineContacts() {
+  return useContext(RealtimeContext).online;
 }
 
 export function useUnreadMessages() {

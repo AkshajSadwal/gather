@@ -4,7 +4,22 @@ const backendRequire = createRequire(path.resolve(__dirname, '../backend/package
 const bcrypt = backendRequire('bcryptjs');
 const { PrismaClient } = require('@prisma/client');
 
-const prisma = new PrismaClient();
+function demoDatasource(env) {
+  if (env.NODE_ENV === 'production' || env.GATHER_SEED_DEMO !== 'true') {
+    throw new Error('Demo seeding requires GATHER_SEED_DEMO=true outside production.');
+  }
+  let url;
+  try { url = new URL(env.DATABASE_URL); } catch { throw new Error('Set DATABASE_URL for a disposable demo database.'); }
+  const extraParameters = [...url.searchParams.keys()].some((key) => key !== 'schema');
+  if (!['postgresql:', 'postgres:'].includes(url.protocol)
+      || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+      || !/^\/gather_demo(?:_[a-z0-9]+)?$/.test(url.pathname)
+      || extraParameters || url.searchParams.getAll('schema').length > 1
+      || ![null, 'public'].includes(url.searchParams.get('schema'))) {
+    throw new Error('Demo seeding requires a loopback PostgreSQL database named gather_demo or gather_demo_<suffix>.');
+  }
+  return url.href;
+}
 const demoPassword = 'GatherDemo2026!';
 const people = [
   { username: 'maya', name: 'Maya Chen', bio: 'Collecting quiet mornings, good light, and new recipes.', image: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=240&h=240&fit=crop&crop=faces' },
@@ -22,28 +37,28 @@ const photoUrls = [
   'https://images.unsplash.com/photo-1483985988355-763728e1935b?w=1200&auto=format&fit=crop'
 ];
 
-async function main() {
-  const passwordHash = await bcrypt.hash(demoPassword, 12);
-  const users = [];
-  for (const person of people) {
-    const user = await prisma.user.upsert({
-      where: { username: person.username },
-      create: { username: person.username, passwordHash, image: person.image, profile: { create: { displayName: person.name, bio: person.bio, avatarUrl: person.image, visibility: person.visibility || 'PUBLIC' } } },
-      update: { passwordHash, image: person.image, profile: { upsert: { create: { displayName: person.name, bio: person.bio, avatarUrl: person.image, visibility: person.visibility || 'PUBLIC' }, update: { displayName: person.name, bio: person.bio, avatarUrl: person.image, visibility: person.visibility || 'PUBLIC' } } } }
-    });
-    users.push(user);
+async function seedDemo(prisma) {
+  const identities = people.map((person) => ({ id: `gather-demo-v1-${person.username}`, username: person.username }));
+  const existing = await prisma.user.findMany({ where: { OR: [
+    { id: { in: identities.map((person) => person.id) } },
+    { username: { in: identities.map((person) => person.username) } }
+  ] }, select: { id: true, username: true } });
+  if (existing.length) {
+    if (existing.length === identities.length && identities.every((person) => existing.some((row) => row.id === person.id && row.username === person.username))) {
+      return false;
+    }
+    throw new Error('Demo usernames or IDs conflict with existing accounts. Use a fresh disposable demo database.');
   }
-  const ids = users.map((user) => user.id);
-  const userIds = Object.fromEntries(users.map((user) => [user.username, user.id]));
+
+  const passwordHash = await bcrypt.hash(demoPassword, 12);
+  for (const [index, person] of people.entries()) {
+    await prisma.user.create({ data: {
+      ...identities[index], passwordHash, image: person.image,
+      profile: { create: { displayName: person.name, bio: person.bio, avatarUrl: person.image, visibility: person.visibility || 'PUBLIC' } }
+    } });
+  }
+  const userIds = Object.fromEntries(identities.map((user) => [user.username, user.id]));
   const directKey = [userIds.maya, userIds.amara].sort().join(':');
-  await prisma.$transaction([
-    prisma.conversation.deleteMany({ where: { directKey } }),
-    prisma.reel.deleteMany({ where: { authorId: { in: ids } } }),
-    prisma.story.deleteMany({ where: { authorId: { in: ids } } }),
-    prisma.post.deleteMany({ where: { authorId: { in: ids } } }),
-    prisma.notification.deleteMany({ where: { OR: [{ recipientId: { in: ids } }, { actorId: { in: ids } }] } }),
-    prisma.follow.deleteMany({ where: { OR: [{ followerId: { in: ids } }, { followedId: { in: ids } }] } })
-  ]);
   await prisma.follow.createMany({ data: [
     { followerId: userIds.maya, followedId: userIds.amara }, { followerId: userIds.maya, followedId: userIds.leo },
     { followerId: userIds.amara, followedId: userIds.maya }, { followerId: userIds.leo, followedId: userIds.sofia },
@@ -101,7 +116,24 @@ async function main() {
     { conversationId: conversation.id, senderId: userIds.amara, body: 'I found a little place I think you would love.' },
     { conversationId: conversation.id, senderId: userIds.maya, body: 'Send me the details when you have a second!' }
   ] });
-  console.log(`Seeded ${users.length} demo accounts. Demo password for each: ${demoPassword}`);
+  return true;
 }
 
-main().catch((error) => { console.error(error); process.exitCode = 1; }).finally(() => prisma.$disconnect());
+async function main() {
+  const prisma = new PrismaClient({ datasourceUrl: demoDatasource(process.env) });
+  try {
+    const created = await prisma.$transaction(seedDemo, { timeout: 15000 });
+    console.log(created ? 'Demo accounts and content created.' : 'Demo accounts already exist. Existing data was preserved.');
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error.code ? 'Demo seeding failed; no changes were committed.' : error.message);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { demoDatasource };

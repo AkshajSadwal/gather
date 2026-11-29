@@ -7,7 +7,7 @@ import { ArrowLeft, ArrowUp, MessageCircle, MoreHorizontal, Search } from 'lucid
 import { useSession } from 'next-auth/react';
 import { api, mediaUrl } from '../lib/api';
 import Avatar from './Avatar';
-import { useRealtime, useUnreadMessages } from '../lib/realtime';
+import { useOnlineContacts, useRealtime, useUnreadMessages } from '../lib/realtime';
 import { useToast } from './Providers';
 import CallOverlay from './MediasoupCallOverlay';
 import { mergeConversationMessages } from '../lib/messageList.mjs';
@@ -27,7 +27,7 @@ export default function MessagesView({ initialTo = '' }) {
   const [unsending, setUnsending] = useState('');
   const [reacting, setReacting] = useState('');
   const [reactionTarget, setReactionTarget] = useState('');
-  const [online, setOnline] = useState({});
+  const online = useOnlineContacts();
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [messageError, setMessageError] = useState('');
@@ -67,8 +67,6 @@ export default function MessagesView({ initialTo = '' }) {
 
   useEffect(() => {
     if (!socket) return;
-    const onOnline = ({ userId }) => setOnline((value) => ({ ...value, [userId]: true }));
-    const onOffline = ({ userId }) => setOnline((value) => ({ ...value, [userId]: false }));
     const onMessage = (message) => {
       if (message.conversationId !== activeId) { loadConversations(); return; }
       setMessages((all) => all.some((item) => item.id === message.id) ? all : [...all, message]);
@@ -85,8 +83,8 @@ export default function MessagesView({ initialTo = '' }) {
     const onTyping = ({ conversationId, userId }) => { if (conversationId === activeId && userId !== session?.user?.id) setTyping(true); };
     const onStop = ({ conversationId }) => { if (conversationId === activeId) setTyping(false); };
     const onDelivered = () => loadConversations();
-    socket.on('user:online', onOnline); socket.on('user:offline', onOffline); socket.on('message:received', onMessage); socket.on('message:new', onMessage); socket.on('message:deleted', onDeleted); socket.on('message:reaction', onReaction); socket.on('message:delivered', onDelivered); socket.on('message:read', onRead); socket.on('typing:start', onTyping); socket.on('typing:stop', onStop);
-    return () => { socket.off('user:online', onOnline); socket.off('user:offline', onOffline); socket.off('message:received', onMessage); socket.off('message:new', onMessage); socket.off('message:deleted', onDeleted); socket.off('message:reaction', onReaction); socket.off('message:delivered', onDelivered); socket.off('message:read', onRead); socket.off('typing:start', onTyping); socket.off('typing:stop', onStop); };
+    socket.on('message:received', onMessage); socket.on('message:new', onMessage); socket.on('message:deleted', onDeleted); socket.on('message:reaction', onReaction); socket.on('message:delivered', onDelivered); socket.on('message:read', onRead); socket.on('typing:start', onTyping); socket.on('typing:stop', onStop);
+    return () => { socket.off('message:received', onMessage); socket.off('message:new', onMessage); socket.off('message:deleted', onDeleted); socket.off('message:reaction', onReaction); socket.off('message:delivered', onDelivered); socket.off('message:read', onRead); socket.off('typing:start', onTyping); socket.off('typing:stop', onStop); };
   }, [socket, activeId, session?.user?.id]);
 
   const startConversation = async (event) => {

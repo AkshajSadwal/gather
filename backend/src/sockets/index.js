@@ -6,15 +6,28 @@ const { CallService } = require('../services/callService');
 const { registerCallHandlers } = require('./calls');
 const { isBlockedBetween } = require('../services/blocks');
 
+const { visiblePresenceContacts } = require('../services/presence');
+
 const activeCalls = new Map();
 const onlineSockets = new Map();
 const messageWindows = new Map();
 
 function createSocketServer(server, frontendUrl, database = prisma) {
-  const io = new Server(server, { cors: { origin: frontendUrl, credentials: true }, pingInterval: 25000, pingTimeout: 20000, maxHttpBufferSize: 1_000_000 });
+  const expectedOrigin = new URL(frontendUrl).origin;
+  const io = new Server(server, {
+    allowRequest: (req, done) => done(null, !req.headers.origin || req.headers.origin === expectedOrigin),
+    cors: { origin: frontendUrl, credentials: true }, pingInterval: 25000, pingTimeout: 20000, maxHttpBufferSize: 1_000_000 });
   global.io = io;
   const callService = new CallService({ io, prisma: database, config: mediasoup, activeCalls });
   io.callService = callService;
+  io.clearPresenceBetween = (firstId, secondId) => {
+    io.to(`user:${firstId}`).emit('user:offline', { userId: secondId });
+    io.to(`user:${secondId}`).emit('user:offline', { userId: firstId });
+  };
+  io.refreshPresenceVisibility = async (userId, previous) => {
+    const allowed = new Set(await visiblePresenceContacts(database, userId));
+    for (const id of previous) if (!allowed.has(id)) io.clearPresenceBetween(userId, id);
+  };
 
   io.use(async (socket, next) => {
     try {
@@ -32,8 +45,24 @@ function createSocketServer(server, frontendUrl, database = prisma) {
     socket.join(`user:${userId}`);
     const count = onlineSockets.get(userId) || 0;
     onlineSockets.set(userId, count + 1);
-    if (count === 0) io.emit('user:online', { userId });
-    socket.emit('presence:snapshot', { userIds: [...onlineSockets.keys()].filter((id) => id !== userId) });
+    socket.once('disconnect', () => {
+      callService.handleDisconnect(socket.id, userId);
+      const remaining = Math.max(0, (onlineSockets.get(userId) || 1) - 1);
+      if (remaining) onlineSockets.set(userId, remaining);
+      else {
+        onlineSockets.delete(userId);
+        messageWindows.delete(userId);
+        void visiblePresenceContacts(database, userId).then((contacts) => {
+          if (!onlineSockets.has(userId)) for (const id of contacts) io.to(`user:${id}`).emit('user:offline', { userId });
+        }).catch(() => {});
+      }
+    });
+    void visiblePresenceContacts(database, userId).then((contacts) => {
+      if (!socket.connected) return;
+      if (count === 0) for (const id of contacts) io.to(`user:${id}`).emit('user:online', { userId });
+      socket.emit('presence:snapshot', { userIds: contacts.filter((id) => onlineSockets.has(id)) });
+    }).catch(() => {});
+
     const memberships = await database.conversationParticipant.findMany({ where: { userId }, select: { conversationId: true } }).catch(() => []);
     memberships.forEach(({ conversationId }) => socket.join(`conversation:${conversationId}`));
 
@@ -80,17 +109,13 @@ function createSocketServer(server, frontendUrl, database = prisma) {
         const member = await database.conversationParticipant.findUnique({ where: { conversationId_userId: { conversationId, userId } }, select: { id: true } }).catch(() => null);
         if (member) {
           const others = await database.conversationParticipant.findMany({ where: { conversationId, userId: { not: userId } }, select: { userId: true } });
-          others.forEach(({ userId: recipientId }) => io.to(`user:${recipientId}`).emit(event, { conversationId, userId }));
+          for (const { userId: recipientId } of others) {
+            if (!await isBlockedBetween(userId, recipientId)) io.to(`user:${recipientId}`).emit(event, { conversationId, userId });
+          }
         }
       });
     }
 
-    socket.on('disconnect', () => {
-      callService.handleDisconnect(socket.id, userId);
-      const remaining = Math.max(0, (onlineSockets.get(userId) || 1) - 1);
-      if (remaining) onlineSockets.set(userId, remaining);
-      else { onlineSockets.delete(userId); messageWindows.delete(userId); io.emit('user:offline', { userId }); }
-    });
     } catch (error) {
       console.error('[socket] connection setup failed', error);
       socket.disconnect(true);
