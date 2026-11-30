@@ -42,6 +42,9 @@ Prisma record stores object reference + metadata
 temp file deleted
 ```
 
+New ordinary uploads validate bounded image dimensions and media framing. Gather removes supported JPEG, PNG, WebP, GIF, MP4, MOV and WebM metadata before storage while keeping image orientation fields, animation and existing audio and video samples. Bulk JPEG and MP4 imports use the same preparation. Their duplicate keys continue to use the original file hash. Validation works at the container level. Encoded frames, audio, and retained color or playback data can still contain identifying information. Existing stored objects are untouched.
+
+
 Object prefixes:
 
 - `avatars/`

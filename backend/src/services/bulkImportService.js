@@ -1,3 +1,4 @@
+const { prepareMediaFile } = require('./mediaPrivacy');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -314,6 +315,7 @@ function createBulkImportService(dependencies = {}) {
   async function importImage({ filePath, job, digest, size }) {
     const objectKey = `bulk-imports/${job.targetUserId}/posts/${digest}.jpg`;
     if (await prisma.postMedia.findFirst({ where: { objectKey }, select: { id: true } })) return 'skipped';
+    const sanitizedSize = await prepareMediaFile(filePath, 'image/jpeg', size);
     const url = `s3://${storage.bucket}/${objectKey}`;
     try {
       await putFile(filePath, objectKey, 'image/jpeg');
@@ -321,7 +323,7 @@ function createBulkImportService(dependencies = {}) {
         data: {
           authorId: job.targetUserId,
           caption: '',
-          media: { create: { url, objectKey, type: 'IMAGE', mimeType: 'image/jpeg', sizeBytes: size, position: 0 } }
+          media: { create: { url, objectKey, type: 'IMAGE', mimeType: 'image/jpeg', sizeBytes: sanitizedSize, position: 0 } }
         }
       });
       return 'created';
@@ -334,6 +336,7 @@ function createBulkImportService(dependencies = {}) {
   async function importVideo({ filePath, job, digest, size }) {
     const objectKey = `bulk-imports/${job.targetUserId}/reels/${digest}.mp4`;
     if (await prisma.reelMedia.findFirst({ where: { objectKey }, select: { id: true } })) return 'skipped';
+    const sanitizedSize = await prepareMediaFile(filePath, 'video/mp4', size);
     const url = `s3://${storage.bucket}/${objectKey}`;
     try {
       await putFile(filePath, objectKey, 'video/mp4');
@@ -342,7 +345,7 @@ function createBulkImportService(dependencies = {}) {
           data: {
             authorId: job.targetUserId,
             caption: '',
-            media: { create: { url, objectKey, type: 'VIDEO', mimeType: 'video/mp4', sizeBytes: size, position: 0 } }
+            media: { create: { url, objectKey, type: 'VIDEO', mimeType: 'video/mp4', sizeBytes: sanitizedSize, position: 0 } }
           },
           select: { id: true }
         });
@@ -351,7 +354,7 @@ function createBulkImportService(dependencies = {}) {
             authorId: job.targetUserId,
             postId: post.id,
             caption: '',
-            media: { create: { url, objectKey, mimeType: 'video/mp4', sizeBytes: size } }
+            media: { create: { url, objectKey, mimeType: 'video/mp4', sizeBytes: sanitizedSize } }
           }
         });
       });

@@ -137,6 +137,8 @@ async function create(req, res) {
   } catch (error) {
     await Promise.all(persisted.map((media) => removeLocal(media.url).catch(() => {})));
     throw error;
+  } finally {
+    await Promise.all(body.files.map((file) => require('node:fs/promises').rm(file.path, { force: true }).catch(() => {})));
   }
   const mentions = [...new Set((body.caption.match(/@([a-zA-Z0-9._]{3,30})/g) || []).map((part) => part.slice(1).toLowerCase()))];
   if (mentions.length) {

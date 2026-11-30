@@ -1,3 +1,4 @@
+const { validDimensions } = require('./imageDimensions');
 const { HttpError } = require('./http');
 const exif = Buffer.from('Exif\0\0', 'ascii');
 
@@ -29,12 +30,13 @@ function stripJpegMetadata(buffer) {
   let offset = 2;
   let orientation = null;
   let scanned = false;
+  let hasFrame = false;
   for (let count = 0; offset < buffer.length && count < 50000; count += 1) {
     const start = offset;
     if (buffer[offset++] !== 0xff) throw invalid();
     while (buffer[offset] === 0xff) offset += 1;
     const marker = buffer[offset++];
-    if (marker === 0xd9 && scanned) {
+    if (marker === 0xd9 && scanned && hasFrame) {
       const orientationTag = Buffer.from('ffe100224578696600004d4d002a00000008000101120003000000010000000000000000', 'hex');
       if (orientation) orientationTag.writeUInt16BE(orientation, 28);
       return Buffer.concat([buffer.subarray(0, 2), ...(orientation ? [orientationTag] : []), ...parts, buffer.subarray(start, offset)]);
@@ -44,6 +46,10 @@ function stripJpegMetadata(buffer) {
     if (length < 2 || offset + length > buffer.length) throw invalid();
     const data = buffer.subarray(offset + 2, offset + length);
     offset += length;
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      if (data.length < 6 || !validDimensions(data.readUInt16BE(3), data.readUInt16BE(1))) throw invalid();
+      hasFrame = true;
+    }
     if (marker === 0xe1 && !orientation) orientation = orientationFromExif(data);
     if (marker === 0xe0 && data.length === 14 && data.toString('ascii', 0, 5) === 'JFIF\0'
         || marker === 0xe2 && data.toString('ascii', 0, 12) === 'ICC_PROFILE\0'
@@ -69,4 +75,14 @@ function stripJpegMetadata(buffer) {
   throw invalid();
 }
 
-module.exports = { stripJpegMetadata };
+function tiffOrientation(data) {
+  return orientationFromExif(data.subarray(0, 6).equals(exif) ? data : Buffer.concat([exif, data]));
+}
+
+function orientationTiff(orientation) {
+  const tiff = Buffer.from('4d4d002a00000008000101120003000000010000000000000000', 'hex');
+  tiff.writeUInt16BE(orientation, 18);
+  return tiff;
+}
+
+module.exports = { stripJpegMetadata, tiffOrientation, orientationTiff };

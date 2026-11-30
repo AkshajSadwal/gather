@@ -20,8 +20,8 @@ const pythonAvailable = spawnSync(pythonBinary, ['--version'], { encoding: 'utf8
 const zipHelper = path.resolve(__dirname, '../backend/scripts/bulk-import-zip.py');
 const adminId = 'cuid_admin_123';
 const targetId = 'cuid_target_123';
-const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0x00, 0x01]);
-const mp4Bytes = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]);
+const { jpegFixture: jpegBytes, mp4Fixture } = require('./media-structure-fixtures.cjs');
+const mp4Bytes = mp4Fixture();
 
 async function makeTempDirectory() {
   return fs.mkdtemp(path.join(os.tmpdir(), 'gather-bulk-import-test-'));

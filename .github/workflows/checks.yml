@@ -44,7 +44,7 @@ jobs:
           docker run --rm --detach --name gather-ci-storage --tmpfs /data
           -p 127.0.0.1:61222:8333
           chrislusf/seaweedfs@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
-          server -s3 -s3.port=8333 -dir=/data
+          server -s3 -s3.port=8333 -ip.bind=0.0.0.0 -volume.max=64 -master.volumeSizeLimitMB=8 -dir=/data
       - name: Verify database and storage
         run: |
           curl --fail --silent --retry 15 --retry-connrefused --retry-delay 1 http://localhost:61222/ > /dev/null

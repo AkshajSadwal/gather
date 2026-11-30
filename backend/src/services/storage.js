@@ -2,8 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { uploadDir, storage } = require('../config/env');
-const { stripJpegMetadata } = require('../utils/jpegPrivacy');
-const { stripPngMetadata } = require('../utils/pngPrivacy');
+const { prepareMediaFile } = require('./mediaPrivacy');
 const { HttpError } = require('../utils/http');
 const { ensureBucket, putFile, deleteObject, parseReference, presignGet } = require('./minio');
 
@@ -56,19 +55,23 @@ async function persistUpload(file, prefix = 'misc') {
     const limit = isVideo ? 120 * 1024 * 1024 : 12 * 1024 * 1024;
     if (file.size > limit) throw new HttpError(413, 'FILE_TOO_LARGE', `Maximum size is ${isVideo ? 120 : 12} MB.`);
 
-    let sizeBytes = file.size;
-    const sanitize = actualType === 'image/png' ? stripPngMetadata : actualType === 'image/jpeg' ? stripJpegMetadata : null;
-    if (sanitize) {
-      const sanitized = sanitize(await fs.readFile(file.path));
-      await fs.writeFile(file.path, sanitized);
-      sizeBytes = sanitized.length;
-    }
+    const sizeBytes = await prepareMediaFile(file.path, actualType, file.size);
     const extension = actualType === 'image/jpeg' ? '.jpg' : `.${actualType.split('/')[1].replace('quicktime', 'mov')}`;
     const objectKey = `${prefix}/${crypto.randomUUID()}${extension}`;
+    let writeAttempted = false;
     try {
       await ensureBucket();
+      writeAttempted = true;
       await putFile(file.path, objectKey, actualType);
     } catch {
+      if (writeAttempted) {
+        try { await deleteObject(objectKey); }
+        catch {
+          const { queueMediaDeletion } = require('./mediaDeletion');
+          await queueMediaDeletion(require('../config/prisma'), [`s3://${storage.bucket}/${objectKey}`])
+            .catch(() => console.error('[media-storage] incomplete object cleanup could not be queued'));
+        }
+      }
       console.error('[media-storage] upload failed');
       throw new HttpError(503, 'MEDIA_STORAGE_UNAVAILABLE', 'Media storage is temporarily unavailable.');
     }

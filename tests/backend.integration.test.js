@@ -22,7 +22,7 @@ const { createSocketServer } = require('../backend/src/sockets');
 const { uploadDir } = require('../backend/src/config/env');
 
 const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aWQAAAAASUVORK5CYII=', 'base64');
-const video = Buffer.from('000000186674797069736f6d0000000069736f6d', 'hex');
+const video = require('./media-structure-fixtures.cjs').mp4Fixture();
 
 async function authCookie(user) {
   const name = 'authjs.session-token';
