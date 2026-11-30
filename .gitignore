@@ -24,7 +24,7 @@ minio.license
 /recovered.png
 *.txt
 *.md
-!README.md
+!/README.md
 !/k8s/README.md
 !ARCHITECTURE.md
 !STORAGE.md
