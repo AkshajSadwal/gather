@@ -41,6 +41,8 @@ app.use((_req, _res, next) => next(new HttpError(404, 'NOT_FOUND', 'That endpoin
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
   if (error?.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: { code: 'FILE_TOO_LARGE', message: 'The upload is too large.' } });
+  if (error?.type === 'entity.too.large') return res.status(413).json({ error: { code: 'BODY_TOO_LARGE', message: 'The request body is too large.' } });
+  if (error?.type === 'entity.parse.failed') return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'The request body is invalid.' } });
   if (error instanceof HttpError) return res.status(error.status).json({ error: { code: error.code, message: error.message, ...(error.details ? { details: error.details } : {}) } });
   if (error?.code === 'P2002') return res.status(409).json({ error: { code: 'CONFLICT', message: 'That value is already in use.' } });
   const requestId = randomUUID();

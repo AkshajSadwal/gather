@@ -43,6 +43,9 @@ async function runCleanup() {
     result.notifications = deleted.count;
   } catch { result.failures += 1; }
 
+  try { await prisma.googleDeletionIntent.deleteMany({ where: { expiresAt: { lte: new Date(now) } } }); }
+  catch { result.failures += 1; }
+
   if (recoRetentionDays > 0) {
     try {
       while (true) {

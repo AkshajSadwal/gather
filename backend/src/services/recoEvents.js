@@ -1,3 +1,4 @@
+const { lockRecoAccount, mayRecord } = require('./recoConsent');
 const { randomUUID } = require('node:crypto');
 const { z } = require('zod');
 const prisma = require('../config/prisma');
@@ -147,8 +148,11 @@ async function recordReelEvent(userId, input, { allowClientTypes = false } = {})
   const payload = normalizePayload(input.payload || {});
 
   return eventPrisma.$transaction(async (tx) => {
-    const account = await tx.user.findUnique({ where: { id: userId }, select: { personalizedRecs: true } });
-    if (!account || !account.personalizedRecs) return { accepted: false, disabled: true };
+    const account = await lockRecoAccount(tx, userId);
+    if (!account?.personalizedRecs) return { accepted: false, disabled: true };
+    if (!mayRecord(account, receivedAt) || (account.recsResetAt && occurredAt < account.recsResetAt)) {
+      return { accepted: false, rejected: true };
+    }
 
     let reel = null;
     if (input.reelId) {

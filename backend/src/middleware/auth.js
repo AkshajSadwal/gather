@@ -1,4 +1,4 @@
-const { timingSafeEqual } = require('node:crypto');
+const { createHash, timingSafeEqual } = require('node:crypto');
 const { decode } = require('@auth/core/jwt');
 const { authSecret, nodeEnv } = require('../config/env');
 const { HttpError } = require('../utils/http');
@@ -77,7 +77,10 @@ async function sessionUserFromCookie(cookieHeader) {
       const changedAtMs = databaseUser.passwordChangedAt ? new Date(databaseUser.passwordChangedAt).getTime() : null;
       const authAtMs = authAt ? (authAt > 1_000_000_000_000 ? authAt : authAt * 1000) : null;
       if (changedAtMs && (!authAtMs || authAtMs < changedAtMs)) return null;
-      return { id: userId, name: payload.name, username: payload.username, authAt };
+      const user = { id: userId, name: payload.name, username: payload.username, authAt };
+      const binding = typeof payload.sessionId === 'string' ? payload.sessionId : token;
+      Object.defineProperty(user, 'sessionBinding', { value: createHash('sha256').update(binding).digest('hex') });
+      return user;
     }
   } catch { /* Invalid, expired, or malformed session cookie. */ }
   return null;

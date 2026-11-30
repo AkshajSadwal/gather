@@ -114,6 +114,7 @@ model User {
   updatedAt           DateTime @updatedAt
   profile             Profile?
   oauthIdentities     OAuthIdentity[]
+  googleDeletionIntents GoogleDeletionIntent[]
   followers           Follow[] @relation("followed")
   following           Follow[] @relation("follower")
   posts               Post[]
@@ -699,4 +700,21 @@ model MediaDeletion {
   attempts  Int      @default(0)
   retryAt   DateTime @default(now())
   @@index([retryAt])
+}
+
+
+model GoogleDeletionIntent {
+  id             String   @id
+  userId         String
+  sessionBinding String
+  subject        String
+  nonce          String
+  verifier       String
+  createdAt      DateTime
+  expiresAt      DateTime
+  verifiedAt     DateTime?
+  user           User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, sessionBinding])
+  @@index([expiresAt])
 }

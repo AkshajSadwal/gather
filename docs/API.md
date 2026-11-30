@@ -17,6 +17,9 @@ JSON success responses use `{ "data": ... }`; failures use `{ "error": { "code":
 | GET | `/api/users/check-username?username=` | Rate-limited username availability |
 | GET/PATCH | `/api/users/:username` / `/api/users/me/profile` | Read profile / update only current user |
 | DELETE | `/api/users/me` | Permanently delete the current account after password confirmation. Managed media cleanup is queued atomically and reported with `mediaCleanupPending`. Google-only accounts require provider re-verification |
+| POST | `/api/users/me/google-deletion` | Start Google-only deletion verification after confirming the username |
+| GET | `/api/users/me/google-deletion/callback` | Complete verification for the same signed-in session, then return to Settings |
+| DELETE | `/api/users/me/google-deletion` | Cancel verification for the current session |
 | POST | `/api/users/me/avatar` | Upload only current user's avatar |
 | GET | `/api/blocks` | Accounts the current user has blocked (newest first, max 200); never lists who blocked you |
 | POST | `/api/blocks/:username/toggle` | Block/unblock another account; removes mutual follow edges when blocking |
@@ -73,15 +76,15 @@ JSON success responses use `{ "data": ... }`; failures use `{ "error": { "code":
 - The reported account is never told who reported them. Reports have `OPEN`, `REVIEWED`, or `DISMISSED` status.
 - Limited to 10 reports per hour per authenticated account.
 
-Credential passwords must be 8–72 characters and no more than 72 UTF-8 bytes. `DELETE /api/users/me` accepts `{ confirmUsername, password? }`; password is required for credential accounts. It cascades account records, removes owned media best-effort, and disconnects the account's sockets.
+Credential passwords must be 8–72 characters and no more than 72 UTF-8 bytes. `DELETE /api/users/me` accepts `{ confirmUsername, password? }`; password is required for credential accounts. Google-only accounts first start a five-minute verification from Settings. Google must confirm a fresh authentication of the mapped subject in the original Gather session. A successful callback only authorizes the later deletion confirmation. The server consumes the proof in the account deletion transaction. Account deletion queues owned media removal and disconnects the account's sockets.
 
 Comments are returned newest first with `nextCursor`; each top-level comment includes `_count.replies` after blocked authors are filtered. Replies are limited to one level and must reference a top-level comment on the same post. Reply, comment, and mention notifications are deduplicated by recipient for each new comment; self and blocked recipients are skipped.
 
 `PATCH /api/posts/:id` accepts `{ "caption": "..." }` up to 2200 characters and is owner-only. It replaces hashtag links, notifies only newly mentioned accounts, and syncs the linked reel caption. Saved-post pagination uses bookmark IDs as cursors and excludes posts that are no longer visible.
 
-Reports use `OPEN`, `REVIEWED`, and `DISMISSED`. `GET /api/admin/reports` and `PATCH /api/admin/reports/:id` require a username listed in comma-separated `ADMIN_USERNAMES` (case-insensitive); an empty value grants no admin access. Admin previews do not expose reporter identity fields beyond the reporting username. The legacy `/uploads/*` media gate permits admin preview only for media attached to a post that currently has an `OPEN` report.
+Reports use `OPEN`, `REVIEWED`, and `DISMISSED`. `GET /api/admin/reports` and `PATCH /api/admin/reports/:id` require an authenticated immutable account ID listed in `ADMIN_USER_IDS`; an empty value grants no admin access. Admin previews do not expose reporter identity fields beyond the reporting username. The legacy `/uploads/*` media gate permits admin preview only for media attached to a post that currently has an `OPEN` report.
 
-Bulk import endpoints also require authentication and `ADMIN_USERNAMES` authorization on every request. Multipart writes are limited to 10 per admin and 30 per client IP per hour and require the configured frontend origin when an `Origin` header is present. Jobs are atomically persisted as JSON with their pending ZIP under `uploads/.bulk-imports`; startup resumes queued or interrupted jobs. One job is processed at a time. A retry must use the original ZIP and the same target account; SHA-256 object keys skip media already committed, so retry does not duplicate successful posts or Reels. Job records retain the initiating admin ID. The uploader accepts JPG/JPEG and MP4 only, with up to 500 media files, 5 GB expanded size, 100 MB per image, and 500 MB per video.
+Bulk import endpoints also require authentication and `ADMIN_USER_IDS` authorization on every request. Multipart writes are limited to 10 per admin and 30 per client IP per hour and require the configured frontend origin for cookie-authenticated requests. Jobs are atomically persisted as JSON with their pending ZIP under `uploads/.bulk-imports`; startup resumes queued or interrupted jobs. One job is processed at a time. A retry must use the original ZIP and the same target account; SHA-256 object keys skip media already committed, so retry does not duplicate successful posts or Reels. Job records retain the initiating admin ID. The uploader accepts JPG/JPEG and MP4 only, with up to 500 media files, 5 GB expanded size, 100 MB per image, and 500 MB per video.
 
 Every admin review creates a `REPORT_REVIEWED` audit row with moderator, report/target snapshots, previous status, new status, and timestamp. If the same decision removes a post or comment, a second `CONTENT_REMOVED` row records that action. Audit rows survive deletion of their report or moderator account using stored report and username snapshots. The history endpoint uses the standard read limit and only admins can access it.
 
@@ -156,7 +159,7 @@ RTP audio/video is carried by mediasoup WebRTC transports, not Socket.IO.
 - `POST /reels/feed?size=10&sessionId=` — same authenticated, rate limited feed response. Send `{ excludeReelIds: [...] }` with already loaded Reel IDs in feed order (up to 5,000). The ordered list supports duplicate-free paging and creator balancing even with personalization turned off, when server-side impression history is disabled.
 - Add `diagnostics=1` to either feed request for an optional `diagnostics` object with the current administrator's mode, qualified count, and threshold. Requires an account on the existing `ADMIN_USERNAMES` allowlist. No user ID override is supported.
 - `PATCH /users/me/reco-settings` with `{ personalizedRecs: boolean }` — authenticated; updates the account's recommendation personalization preference.
-- `POST /reco/reset` — authenticated; deletes the caller's recommendation events, impressions, creator affinities, and feature snapshot and records a reset timestamp.
+- `POST /reco/reset` — authenticated; deletes the caller's recommendation events, requests, impressions, creator affinities, and feature snapshot and records a reset timestamp. Writes started before that boundary cannot restore the removed history.
 - Reel like, save, comment, follow, and message-share writes may carry `X-Reco-Impression-Id` to associate the server-recorded engagement with the feed impression. The header never grants access to the referenced reel.
 
 ### Media upload validation

@@ -7,7 +7,7 @@ const {
 function fakeEventDatabase({ createCounts = [1], impression = {} } = {}) {
   const calls = { create: 0, update: 0, affinity: 0, stats: 0, block: 0, mute: 0 };
   const tx = {
-    user: { findUnique: async () => ({ personalizedRecs: true }) },
+    $queryRaw: async () => [{ personalizedRecs: true }],
     reel: { findUnique: async ({ where }) => ({
       id: where.id, authorId: 'creator-1', durationMs: 10000, post: { archivedAt: null },
       author: { profile: { visibility: 'PUBLIC' } }

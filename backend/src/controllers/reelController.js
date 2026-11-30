@@ -1,3 +1,4 @@
+const { lockRecoAccount, mayRecord } = require('../services/recoConsent');
 const prisma = require('../config/prisma');
 const { z } = require('zod');
 const { isAdminId } = require('../middleware/admin');
@@ -65,6 +66,7 @@ async function feed(req, res) {
   if (showDiagnostics) {
     if (!isAdminId(req.user.id)) throw new HttpError(403, 'FORBIDDEN', 'Administrator access is required.');
   }
+  const feedStartedAt = new Date();
   const { modelVersion, provider, candidates, trackingEnabled, diagnostics } = await recommender.getCandidates({ userId: req.user.id, sessionId, requestId, limit: size, excludeReelIds });
   const response = { requestId, modelVersion, provider, ...(showDiagnostics ? { diagnostics } : {}) };
   res.set('Cache-Control', 'private, no-store');
@@ -87,6 +89,7 @@ async function feed(req, res) {
         (reel.author.profile?.visibility === 'PUBLIC' || followed.has(reel.authorId));
     });
   }
+  let impressions = [];
   if (trackingEnabled) {
     const [userFeature, user, followingCount, followerCount, creatorFollowCounts] = await Promise.all([
       prisma.userRecoFeatures.findUnique({ where: { userId: req.user.id }, select: { features: true } }),
@@ -103,37 +106,43 @@ async function feed(req, res) {
       const reelSnapshot = buildReelFeatureSnapshot({ reel, mediaBytes, creatorFollowerCount: creatorFollowerCount.get(reel.authorId) || 0, creatorCreatedAt: reel.author.createdAt, at: servedAt });
       return [reel.id, { user: userSnapshot, reel: reelSnapshot, model: mergeForModel(userSnapshot, reelSnapshot) }];
     }));
-    await prisma.recommendationRequest.create({ data: {
-      id: requestId, userId: req.user.id, sessionId, requestedAt: servedAt, feedSize: safeCandidates.length,
-      cursor: typeof req.query.cursor === 'string' ? req.query.cursor.slice(0, 256) : null,
-      retrievalModelVersion: provider === 'kuairand_zero_shot_v1' ? modelVersion : null,
-      rankingModelVersion: provider === 'kuairand_zero_shot_v1' ? modelVersion : null,
-      featureSchemaVersion: 'gather-reco-v1', provider,
-      status: safeCandidates.length ? 'OK' : 'EMPTY'
-    } });
-    if (safeCandidates.length) await prisma.reelImpression.createMany({ data: safeCandidates.map((candidate, position) => ({
-      requestId, userId: req.user.id, reelId: candidate.reelId, creatorId: candidate.creatorId,
-      sessionId, position, servedAt, candidateSource: candidate.candidateSource,
-      retrievalScore: candidate.retrievalScore, rankingScore: candidate.rankingScore, modelVersion,
-      retrievalModelVersion: provider === 'kuairand_zero_shot_v1' ? modelVersion : null,
-      rankingModelVersion: provider === 'kuairand_zero_shot_v1' ? modelVersion : null,
-      featureSchemaVersion: 'gather-reco-v1',
-      userFeaturesSnapshot: snapshotsByReel.get(candidate.reelId).user,
-      reelFeaturesSnapshot: snapshotsByReel.get(candidate.reelId).reel
-    })) });
+    impressions = await prisma.$transaction(async (tx) => {
+      if (!mayRecord(await lockRecoAccount(tx, req.user.id), feedStartedAt)) return [];
+      await tx.recommendationRequest.create({ data: {
+        id: requestId, userId: req.user.id, sessionId, requestedAt: servedAt, feedSize: safeCandidates.length,
+        cursor: typeof req.query.cursor === 'string' ? req.query.cursor.slice(0, 256) : null,
+        retrievalModelVersion: provider === 'kuairand_zero_shot_v1' ? modelVersion : null,
+        rankingModelVersion: provider === 'kuairand_zero_shot_v1' ? modelVersion : null,
+        featureSchemaVersion: 'gather-reco-v1', provider,
+        status: safeCandidates.length ? 'OK' : 'EMPTY'
+      } });
+      if (safeCandidates.length) await tx.reelImpression.createMany({ data: safeCandidates.map((candidate, position) => ({
+        requestId, userId: req.user.id, reelId: candidate.reelId, creatorId: candidate.creatorId,
+        sessionId, position, servedAt, candidateSource: candidate.candidateSource,
+        retrievalScore: candidate.retrievalScore, rankingScore: candidate.rankingScore, modelVersion,
+        retrievalModelVersion: provider === 'kuairand_zero_shot_v1' ? modelVersion : null,
+        rankingModelVersion: provider === 'kuairand_zero_shot_v1' ? modelVersion : null,
+        featureSchemaVersion: 'gather-reco-v1',
+        userFeaturesSnapshot: snapshotsByReel.get(candidate.reelId).user,
+        reelFeaturesSnapshot: snapshotsByReel.get(candidate.reelId).reel
+      })) });
+      const day = new Date(Date.UTC(servedAt.getUTCFullYear(), servedAt.getUTCMonth(), servedAt.getUTCDate()));
+      for (const candidate of [...safeCandidates].sort((left, right) => left.reelId.localeCompare(right.reelId))) {
+        await tx.reelStatsDaily.upsert({
+          where: { reelId_day: { reelId: candidate.reelId, day } },
+          create: { reelId: candidate.reelId, day, impressions: 1 },
+          update: { impressions: { increment: 1 } }
+        });
+      }
+      return safeCandidates.length ? tx.reelImpression.findMany({ where: { requestId, userId: req.user.id }, select: { id: true, reelId: true, position: true, candidateSource: true } }) : [];
+    });
   }
   if (!safeCandidates.length) return ok(res, { ...response, items: [] });
-  if (trackingEnabled) await Promise.all(safeCandidates.map((candidate) => prisma.reelStatsDaily.upsert({
-    where: { reelId_day: { reelId: candidate.reelId, day: new Date(Date.UTC(servedAt.getUTCFullYear(), servedAt.getUTCMonth(), servedAt.getUTCDate())) } },
-    create: { reelId: candidate.reelId, day: new Date(Date.UTC(servedAt.getUTCFullYear(), servedAt.getUTCMonth(), servedAt.getUTCDate())), impressions: 1 },
-    update: { impressions: { increment: 1 } }
-  })));
-  const impressions = trackingEnabled ? await prisma.reelImpression.findMany({ where: { requestId, userId: req.user.id }, select: { id: true, reelId: true, position: true, candidateSource: true } }) : [];
   const impressionByReel = new Map(impressions.map((item) => [item.reelId, item]));
   const items = safeCandidates.flatMap((candidate) => {
     const reel = reelById.get(candidate.reelId);
     const impression = impressionByReel.get(candidate.reelId);
-    if (!reel || (trackingEnabled && !impression)) return [];
+    if (!reel) return [];
     return [{ ...reel, isFollowing: followed.has(reel.authorId), isFollowPending: false, post: reel.post ? { ...reel.post, isLiked: !!reel.post.likes.length, isBookmarked: !!reel.post.bookmarks.length, likes: undefined, bookmarks: undefined } : null, ...(impression ? { impressionId: impression.id, position: impression.position, candidateSource: impression.candidateSource } : {}) }];
   });
   return ok(res, { ...response, items });

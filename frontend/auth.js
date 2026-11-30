@@ -34,7 +34,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   callbacks: {
     authorized({ auth }) { return Boolean(auth?.user); },
     async jwt({ token, user, account }) {
-      if (user && account?.provider === 'credentials') { token.sub = user.id; token.username = user.username; token.authAt = Date.now(); }
+      if (user && account?.provider === 'credentials') { token.sub = user.id; token.username = user.username; token.authAt = Date.now(); token.sessionId = crypto.randomUUID(); }
       if (user && account?.provider === 'google') {
         if (!account.providerAccountId) throw new Error('Google account identity is unavailable.');
         const response = await fetch(`${backend}/api/auth/google-sync`, {
@@ -46,6 +46,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         token.sub = payload.data.user.id;
         token.username = payload.data.user.username;
         token.authAt = Date.now();
+        token.sessionId = crypto.randomUUID();
         delete token.email;
       }
       return token;

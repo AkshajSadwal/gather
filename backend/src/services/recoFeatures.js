@@ -1,3 +1,4 @@
+const { lockRecoAccount, mayRecord } = require('./recoConsent');
 const prisma = require('../config/prisma');
 
 const WINDOWS = Object.freeze({ '24h': 24 * 60 * 60 * 1000, '7d': 7 * 86400000, '30d': 30 * 86400000, all: null });
@@ -82,12 +83,15 @@ async function runFeatureRecompute() {
       if (impression.reel.language) languages.set(impression.reel.language, (languages.get(impression.reel.language) || 0) + 1);
       languageCounts.set(impression.userId, languages);
     }
-    await prisma.$transaction(userIds.map((userId) => {
+    for (const userId of userIds) {
       const topHashtags = [...(hashtagCounts.get(userId) || new Map())].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([tag, count]) => ({ tag, count }));
       const topLanguages = [...(languageCounts.get(userId) || new Map())].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([language, count]) => ({ language, count }));
       const features = Object.fromEntries(windows.map(([name, values]) => [name, { ...values.get(userId), topCreators: topByUser.get(userId) || [], topHashtags, topLanguages }]));
-      return prisma.userRecoFeatures.upsert({ where: { userId }, create: { userId, features, computedAt: now }, update: { features, computedAt: now } });
-    }));
+      await prisma.$transaction(async (tx) => {
+        if (!mayRecord(await lockRecoAccount(tx, userId), now)) return;
+        await tx.userRecoFeatures.upsert({ where: { userId }, create: { userId, features, computedAt: now }, update: { features, computedAt: now } });
+      });
+    }
     console.log(`[reco] features recomputed users=${userIds.length}`);
   } catch {
     console.warn('[reco] feature recompute failed');

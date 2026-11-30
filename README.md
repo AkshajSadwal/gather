@@ -54,6 +54,8 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'
 
 Put different values in `AUTH_SECRET` and `INTERNAL_AUTH_SECRET`.
 
+For Google-only account deletion, set GOOGLE_DELETION_REDIRECT_URI on the backend and register that exact public callback with the existing Google OAuth client. Its path is /api/users/me/google-deletion/callback. Use HTTPS in production. Verify on staging that Google returns a recent signed auth_time after a fresh sign-in. The confirmation fails safely when Google supplies a stale or missing claim. An existing unmapped Google-only account needs individual ownership verification through an operator before adding a provider mapping. Email equality alone never establishes ownership.
+
 ## Privacy and safety
 
 Gather supports public/private accounts, blocking, and muting. Blocking is enforced server-side and removes existing follow relationships in both directions. Blocked users cannot follow, message, call, or retrieve content across the blocked boundary. Mutes hide posts, reels, and stories from the muter's lists without changing follows. Profiles and Settings expose these controls. Accounts, posts, and comments can be reported privately. Configured administrators can review reports and moderation history in the admin area.

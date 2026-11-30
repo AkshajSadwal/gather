@@ -26,6 +26,7 @@ export default function SettingsView() {
   const [passwordForm, setPasswordForm] = useState({ currentPassword: '', newPassword: '' });
   const [accountBusy, setAccountBusy] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [googleVerified, setGoogleVerified] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState('');
   const [deletePassword, setDeletePassword] = useState('');
   const [deleting, setDeleting] = useState(false);
@@ -36,6 +37,16 @@ export default function SettingsView() {
   const [saving, setSaving] = useState(false);
   const input = useRef(null);
   const notify = useToast();
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const status = url.searchParams.get('googleDeletion');
+    if (!status) return;
+    url.searchParams.delete('googleDeletion');
+    window.history.replaceState(window.history.state, '', url.href);
+    setGoogleVerified(status === 'ready');
+    setDeleteOpen(status === 'ready');
+    if (status === 'failed') notify('Google did not confirm a fresh sign-in. Sign out of Google in this browser, then start verification again.', 'error');
+  }, [notify]);
   const loadCloseFriends = useCallback(async (query = '') => {
     setCloseFriendsBusy(true); setCloseFriendsError('');
     try { const [data, people] = await Promise.all([api('/close-friends'), api(`/close-friends/candidates${query ? `?q=${encodeURIComponent(query)}` : ''}`)]); setCloseFriends({ members: data.members || [], candidates: people.candidates || [] }); }
@@ -59,7 +70,36 @@ export default function SettingsView() {
   const toggleCloseFriend = async (person) => { if (closeFriendAction) return; setCloseFriendAction(person.username); try { await api(`/close-friends/${encodeURIComponent(person.username)}/toggle`, { method: 'POST' }); await loadCloseFriends(closeFriendSearch.trim()); } catch (error) { notify(error.message, 'error'); } finally { setCloseFriendAction(''); } };
 
   const changePassword = async (event) => { event.preventDefault(); setAccountBusy(true); try { await api('/auth/change-password', { method: 'POST', body: JSON.stringify(passwordForm) }); setPasswordForm({ currentPassword: '', newPassword: '' }); notify('Password changed. Please sign in again.'); await signOut({ callbackUrl: '/login?passwordChanged=1' }); } catch (error) { notify(error.message, 'error'); setAccountBusy(false); } };
-  const deleteAccount = async (event) => { event.preventDefault(); if (deleteConfirm !== me.username) return; setDeleting(true); try { await api('/users/me', { method: 'DELETE', body: JSON.stringify({ confirmUsername: deleteConfirm, ...(me.hasPassword ? { password: deletePassword } : {}) }) }); await signOut({ callbackUrl: '/login' }); } catch (error) { notify(error.message, 'error'); setDeleting(false); } };
+  const cancelAccountDeletion = async () => {
+    setDeleteOpen(false);
+    if (!googleVerified) return;
+    setGoogleVerified(false);
+    try { await api('/users/me/google-deletion', { method: 'DELETE' }); }
+    catch (error) { notify(error.message, 'error'); }
+  };
+
+  const deleteAccount = async (event) => {
+    event.preventDefault();
+    if (deleteConfirm !== me.username || deleting) return;
+    setDeleting(true);
+    try {
+      if (!me.hasPassword && !googleVerified) {
+        const { authorizationUrl } = await api('/users/me/google-deletion', {
+          method: 'POST', body: JSON.stringify({ confirmUsername: deleteConfirm })
+        });
+        window.location.assign(authorizationUrl);
+        return;
+      }
+      await api('/users/me', {
+        method: 'DELETE', body: JSON.stringify({ confirmUsername: deleteConfirm, ...(me.hasPassword ? { password: deletePassword } : {}) })
+      });
+      await signOut({ callbackUrl: '/login' });
+    } catch (error) {
+      if (!me.hasPassword) setGoogleVerified(false);
+      notify(error.message, 'error');
+      setDeleting(false);
+    }
+  };
   const togglePersonalizedRecs = async (enabled) => { setRecoBusy(true); setRecoError(''); try { const result = await api('/users/me/reco-settings', { method: 'PATCH', body: JSON.stringify({ personalizedRecs: enabled }) }); setMe((current) => ({ ...current, personalizedRecs: result.personalizedRecs })); notify('Reel recommendation preference saved.'); } catch (error) { setRecoError(error.message); } finally { setRecoBusy(false); } };
   const resetRecoHistory = async () => { setRecoBusy(true); setRecoError(''); try { await api('/reco/reset', { method: 'POST' }); setRecoResetOpen(false); notify('Your reel recommendation history was reset.'); } catch (error) { setRecoError(error.message); } finally { setRecoBusy(false); } };
 
@@ -74,7 +114,7 @@ export default function SettingsView() {
     <section id="settings-security" className="mt-5 rounded-3xl border border-line bg-surface p-5 sm:p-7"><div className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-mint text-moss"><ShieldCheck size={20} /></span><div><h2 className="font-semibold">Account</h2><p className="text-sm text-ink/50">Change your password or permanently delete your account.</p></div></div>{me?.hasPassword ? <form onSubmit={changePassword} className="mt-4 grid gap-3 sm:max-w-md"><label className="grid gap-1.5 text-sm font-medium">Current password<input required type="password" autoComplete="current-password" value={passwordForm.currentPassword} onChange={(event) => setPasswordForm({ ...passwordForm, currentPassword: event.target.value })} maxLength={72} className="rounded-xl border border-line px-4 py-3 outline-none focus:border-moss" /></label><label className="grid gap-1.5 text-sm font-medium">New password<input required type="password" autoComplete="new-password" minLength={8} maxLength={72} value={passwordForm.newPassword} onChange={(event) => setPasswordForm({ ...passwordForm, newPassword: event.target.value })} className="rounded-xl border border-line px-4 py-3 outline-none focus:border-moss" /><small className="font-normal text-ink/45">Use at least 8 characters.</small></label><button disabled={accountBusy} className="rounded-xl bg-moss px-4 py-3 text-sm font-semibold text-white disabled:opacity-50">{accountBusy ? 'Changing…' : 'Change password'}</button></form> : <p className="mt-4 rounded-xl bg-paper p-4 text-sm text-ink/55">This account uses Google sign-in and does not have a password.</p>}<div className="mt-5 border-t border-line pt-4"><button onClick={() => { setDeleteOpen(true); setDeleteConfirm(''); setDeletePassword(''); }} className="rounded-xl border border-coral/40 px-4 py-2.5 text-sm font-semibold text-coral hover:bg-coral/5">Delete account</button></div></section>
     <section id="settings-preferences" className="mt-5 rounded-3xl border border-line bg-surface p-5 sm:p-7"><h2 className="text-lg font-semibold">Content preferences</h2><p className="mt-1 text-sm text-ink/55">Choose whether Gather uses your reel activity to personalize your feed.</p>{recoError && <p role="alert" className="mt-3 text-sm text-coral">{recoError}</p>}<label className="mt-4 flex items-start gap-3 rounded-xl bg-paper p-4 text-sm"><input type="checkbox" checked={Boolean(me.personalizedRecs)} disabled={recoBusy} onChange={(event) => void togglePersonalizedRecs(event.target.checked)} className="mt-0.5 accent-moss" /><span><b className="block">Personalize reels</b><span className="text-ink/55">When on, Gather records Reel impressions, watch time, replays and engagement. This activity may inform offline training exports, and eligible feature summaries may be sent to Gather’s configured ranking service. Turning this off stops new recommendation tracking. Reset clears online history and progress. Previously copied exports need separate removal.</span></span></label><button type="button" disabled={recoBusy} onClick={() => setRecoResetOpen(true)} className="mt-4 rounded-xl border border-line px-4 py-2.5 text-sm font-semibold disabled:opacity-50">{recoBusy ? 'Updating…' : 'Reset recommendation history'}</button></section>
     <section id="settings-appearance" className="mt-5 rounded-3xl border border-line bg-surface p-5 sm:p-7"><h2 className="text-lg font-semibold">Appearance</h2><p className="mt-1 text-sm text-ink/55">Choose the theme used across this browser.</p><label className="mt-4 grid max-w-sm gap-1.5 text-sm font-medium">Color theme<select value={appearance} onChange={(event) => { setAppearance(event.target.value); applyAppearance(event.target.value); }} className="rounded-xl border border-line bg-surface px-4 py-3 outline-none focus:border-moss"><option value="system">Use device setting</option><option value="light">Light</option><option value="dark">Dark</option></select></label></section></div></div>{recoResetOpen && <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 grid place-items-center bg-ink/45 p-4"><section className="w-full max-w-md rounded-3xl bg-surface p-5"><h2 className="text-lg font-semibold">Reset reel recommendations?</h2><p className="mt-2 text-sm text-ink/55">This clears your reel impressions, activity history, and creator affinities.</p><div className="mt-5 flex justify-end gap-2"><button type="button" onClick={() => setRecoResetOpen(false)} className="rounded-xl border border-line px-4 py-2.5 text-sm font-semibold">Cancel</button><button type="button" disabled={recoBusy} onClick={() => void resetRecoHistory()} className="rounded-xl bg-moss px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{recoBusy ? 'Resetting…' : 'Reset history'}</button></div></section></div>}
-    {deleteOpen && typeof document !== 'undefined' && createPortal(<div role="dialog" aria-modal="true" className="fixed inset-0 z-50 grid place-items-center bg-[rgba(10,12,20,.4)] p-4 backdrop-blur-md"><form onSubmit={deleteAccount} className="glass-dialog w-full max-w-md p-5 sm:p-6"><h2 className="text-lg font-semibold">Delete your account?</h2><p className="mt-2 text-sm leading-6 text-ink/55">This permanently deletes your account, posts, messages, and media. Type <b>{me.username}</b> to confirm.</p><label className="mt-4 grid gap-1.5 text-sm font-medium">Username confirmation<input autoFocus required value={deleteConfirm} onChange={(event) => setDeleteConfirm(event.target.value)} className="rounded-xl border border-line px-4 py-3 outline-none focus:border-coral" /></label>{me.hasPassword && <label className="mt-3 grid gap-1.5 text-sm font-medium">Password<input required type="password" autoComplete="current-password" value={deletePassword} onChange={(event) => setDeletePassword(event.target.value)} maxLength={72} className="rounded-xl border border-line px-4 py-3 outline-none focus:border-coral" /></label>}<div className="mt-5 flex justify-end gap-2"><button type="button" onClick={() => setDeleteOpen(false)} className="rounded-xl border border-line px-4 py-2.5 text-sm font-semibold">Cancel</button><button disabled={deleting || deleteConfirm !== me.username || (me.hasPassword && !deletePassword)} className="rounded-xl bg-coral px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{deleting ? 'Deleting…' : 'Permanently delete'}</button></div></form></div>, document.body)}
+    {deleteOpen && me && typeof document !== 'undefined' && createPortal(<div role="dialog" aria-modal="true" className="fixed inset-0 z-50 grid place-items-center bg-[rgba(10,12,20,.4)] p-4 backdrop-blur-md"><form onSubmit={deleteAccount} className="glass-dialog w-full max-w-md p-5 sm:p-6"><h2 className="text-lg font-semibold">Delete your account?</h2><p className="mt-2 text-sm leading-6 text-ink/55">This permanently deletes your account, posts, messages, and media. Type <b>{me.username}</b> to confirm.</p><label className="mt-4 grid gap-1.5 text-sm font-medium">Username confirmation<input autoFocus required value={deleteConfirm} onChange={(event) => setDeleteConfirm(event.target.value)} className="rounded-xl border border-line px-4 py-3 outline-none focus:border-coral" /></label>{me.hasPassword && <label className="mt-3 grid gap-1.5 text-sm font-medium">Password<input required type="password" autoComplete="current-password" value={deletePassword} onChange={(event) => setDeletePassword(event.target.value)} maxLength={72} className="rounded-xl border border-line px-4 py-3 outline-none focus:border-coral" /></label>}<div className="mt-5 flex justify-end gap-2"><button type="button" disabled={deleting} onClick={cancelAccountDeletion} className="rounded-xl border border-line px-4 py-2.5 text-sm font-semibold">Cancel</button><button disabled={deleting || deleteConfirm !== me.username || (me.hasPassword && !deletePassword)} className="rounded-xl bg-coral px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{!me.hasPassword && !googleVerified ? (deleting ? 'Opening Google…' : 'Verify with Google') : deleting ? 'Deleting…' : 'Permanently delete'}</button></div></form></div>, document.body)}
     <div className="mt-4 flex items-center gap-2 px-2 text-xs leading-5 text-ink/40"><ShieldCheck size={16} className="shrink-0" />Your login uses secure, HttpOnly sessions. We never expose your password or server signing keys to the browser.</div>
   </div>;
 }
