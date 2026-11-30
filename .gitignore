@@ -25,7 +25,7 @@ minio.license
 *.txt
 *.md
 !README.md
-!**/README.md
+!/k8s/README.md
 !ARCHITECTURE.md
 !STORAGE.md
 !docs/deployment/production-reconciliation.md

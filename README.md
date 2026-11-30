@@ -53,7 +53,7 @@ Put different values in `AUTH_SECRET` and `INTERNAL_AUTH_SECRET`.
 
 ## Privacy and safety
 
-Gather supports public/private accounts, blocking, and muting. Blocking is enforced server-side and removes existing follow relationships in both directions. Blocked users cannot follow, message, call, or retrieve content across the blocked boundary. Mutes hide posts, reels, and stories from the muter's lists without changing follows. Profiles and Settings expose these controls. Accounts, posts, and comments can be reported privately (there is no moderator UI yet).
+Gather supports public/private accounts, blocking, and muting. Blocking is enforced server-side and removes existing follow relationships in both directions. Blocked users cannot follow, message, call, or retrieve content across the blocked boundary. Mutes hide posts, reels, and stories from the muter's lists without changing follows. Profiles and Settings expose these controls. Accounts, posts, and comments can be reported privately. Configured administrators can review reports and moderation history.
 
 This is an application-level privacy system, not a substitute for deployment-level access controls, moderation, abuse handling, or legal/privacy policy.
 
@@ -88,12 +88,8 @@ Set `ADMIN_USERNAMES` to a comma-separated list of Gather usernames to grant acc
 
 ## Documentation
 
-- [Development workflow](DEVELOPMENT.md)
 - [Architecture](ARCHITECTURE.md)
 - [API and Socket.IO contract](docs/API.md)
-- [Current status](STATUS.md)
-- [Follow-up work](TODO.md)
-- [Security notes](SECURITY.md)
 - [Media storage](STORAGE.md)
 
 ## Deployment notes
